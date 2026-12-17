@@ -1,0 +1,25 @@
+# The Lakeflow declarative pipeline: bronze, silver and gold in one pipeline.
+# Free Edition runs serverless only, and one pipeline keeps the daily run to a
+# single pipeline update.
+
+resources:
+  pipelines:
+    byd_parc:
+      name: byd_parc
+      serverless: true
+      catalog: ${var.catalog}
+      # Default schema for names that are not qualified. Every SQL file sets
+      # its own schema with USE SCHEMA, so this is only a fallback.
+      schema: ${resources.schemas.bronze.name}
+      root_path: ../src/pipeline
+
+      libraries:
+        - glob:
+            include: ../src/pipeline/**
+
+      # Read in the SQL files as :name
+      parameters:
+        bronze_schema: ${resources.schemas.bronze.name}
+        silver_schema: ${resources.schemas.silver.name}
+        gold_schema: ${resources.schemas.gold.name}
+        landing_path: /Volumes/${var.catalog}/${resources.schemas.bronze.name}/${resources.volumes.landing.name}

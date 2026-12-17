@@ -1,0 +1,29 @@
+# Schemas and the landing volume. The catalog itself is created once by hand.
+#
+# In the dev target, development mode turns the schema names into
+# dev_<user>_bronze, dev_<user>_silver and dev_<user>_gold. Other files refer to
+# a schema as ${resources.schemas.<key>.name}, so they get the right name in
+# both targets.
+
+resources:
+  schemas:
+    bronze:
+      catalog_name: ${var.catalog}
+      name: bronze
+      comment: Raw daily snapshots from the RDW open data API, as received
+    silver:
+      catalog_name: ${var.catalog}
+      name: silver
+      comment: Cleaned current vehicle parc and daily changes
+    gold:
+      catalog_name: ${var.catalog}
+      name: gold
+      comment: Marts for aftersales planning and the daily data quality table
+
+  volumes:
+    landing:
+      catalog_name: ${var.catalog}
+      schema_name: ${resources.schemas.bronze.name}
+      name: landing
+      volume_type: MANAGED
+      comment: Landing zone. The extract writes one folder per snapshot date here.
