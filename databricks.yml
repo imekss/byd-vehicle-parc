@@ -21,6 +21,10 @@ variables:
   alert_email:
     description: Address that gets an email when the daily job fails in prod. Defaults to whoever deploys.
     default: ${workspace.current_user.userName}
+  warehouse_id:
+    description: SQL warehouse that runs the dashboard queries. Found by name; the default is the warehouse of Databricks Free Edition.
+    lookup:
+      warehouse: Serverless Starter Warehouse
 
 targets:
   dev:

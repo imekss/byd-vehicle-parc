@@ -1,0 +1,11 @@
+# The dashboard on the gold tables. Its queries name the tables without a
+# catalog or schema, so the same file reads dev gold in dev and prod gold in prod.
+
+resources:
+  dashboards:
+    parc_overview:
+      display_name: BYD vehicle parc
+      file_path: ../src/dashboard/byd_parc.lvdash.json
+      warehouse_id: ${var.warehouse_id}
+      dataset_catalog: ${var.catalog}
+      dataset_schema: ${resources.schemas.gold.name}
