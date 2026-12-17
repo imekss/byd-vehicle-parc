@@ -1,0 +1,15 @@
+# Private working files
+PROJECT_BRIEF.md
+.claude/settings.local.json
+
+# Databricks bundle state, written by the CLI on validate and deploy
+.databricks/
+
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+.pytest_cache/
+
+# macOS
+.DS_Store
