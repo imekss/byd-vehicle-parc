@@ -1,0 +1,51 @@
+# Databricks Asset Bundle for the BYD vehicle parc pipeline.
+# Docs: https://docs.databricks.com/dev-tools/bundles/
+#
+# Two targets in one workspace, separated by schema name:
+#   dev   schemas dev_bronze, dev_silver, dev_gold; schedules paused; deployed by hand
+#   prod  schemas bronze, silver, gold; schedules on; deployed from main only
+#
+# No workspace is named here. Both targets use the host from your Databricks
+# CLI profile or from the DATABRICKS_HOST environment variable.
+
+bundle:
+  name: byd_vehicle_parc
+
+variables:
+  catalog:
+    description: Unity Catalog catalog that holds every schema of this project
+    default: byd_parc
+  bronze_schema:
+    description: Schema for raw snapshots as received
+  silver_schema:
+    description: Schema for the cleaned current parc and daily changes
+  gold_schema:
+    description: Schema for the planner marts and the data quality table
+
+targets:
+  dev:
+    # Development mode prefixes resource names with "[dev <user>]" and pauses
+    # every schedule, so nothing in dev runs unless it is started by hand.
+    mode: development
+    default: true
+    variables:
+      bronze_schema: dev_bronze
+      silver_schema: dev_silver
+      gold_schema: dev_gold
+
+  prod:
+    mode: production
+    # Deploying prod from any branch other than main is refused.
+    git:
+      branch: main
+    # Production mode requires an explicit root path and permissions when the
+    # deployer is a user rather than a service principal.
+    workspace:
+      root_path: /Workspace/Users/${workspace.current_user.userName}/.bundle/${bundle.name}/${bundle.target}
+    permissions:
+      - user_name: ${workspace.current_user.userName}
+        level: CAN_MANAGE
+    variables:
+      bronze_schema: bronze
+      silver_schema: silver
+      gold_schema: gold
