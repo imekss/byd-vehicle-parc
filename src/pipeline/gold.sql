@@ -198,3 +198,31 @@ LEFT JOIN IDENTIFIER(:catalog || '.' || :bronze_schema || '.extract_manifests') 
 LEFT JOIN changes AS c
   ON c.snapshot_date = d.snapshot_date;
 
+
+-- Reconciliation -------------------------------------------------------------------
+-- Each mart must add up to the active parc it was built from. The update fails
+-- when a total is off. PRIVATE keeps this helper out of the catalog.
+
+CREATE OR REFRESH PRIVATE MATERIALIZED VIEW gold_reconciliation_check (
+  CONSTRAINT mart_total_equals_silver EXPECT (mart_total = silver_total) ON VIOLATION FAIL UPDATE
+)
+AS
+SELECT
+  'parc_age_profile' AS mart,
+  (SELECT sum(cars) FROM parc_age_profile) AS mart_total,
+  (SELECT count(*) FROM active_parc)       AS silver_total
+UNION ALL
+SELECT
+  'powertrain_mix',
+  (SELECT sum(cars) FROM powertrain_mix),
+  (SELECT count(*) FROM active_parc)
+UNION ALL
+SELECT
+  'inspections_due_by_month',
+  (SELECT sum(cars) FROM inspections_due_by_month),
+  (SELECT count(*) FROM active_parc WHERE inspection_due_date IS NOT NULL)
+UNION ALL
+SELECT
+  'parc_by_model_month',
+  (SELECT sum(new_registrations) FROM parc_by_model_month),
+  (SELECT count(*) FROM active_parc WHERE first_registration_nl_date IS NOT NULL);
