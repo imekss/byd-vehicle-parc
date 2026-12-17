@@ -4,6 +4,8 @@ FakeSession stands in for requests.Session. Each test gives it a handler, a
 function that receives the request and returns the response to give back.
 """
 
+import gzip
+import json
 import re
 
 import pytest
@@ -219,3 +221,56 @@ def test_fuel_fetch_fails_when_a_batch_reaches_the_row_limit(monkeypatch):
 
     with pytest.raises(rdw_extract.ExtractError, match="row limit"):
         rdw_extract.fetch_fuel(session, ["P0001"])
+
+
+# --- run: files, manifest, idempotency ------------------------------------------
+
+def read_rows(path):
+    with gzip.open(path, "rt", encoding="utf-8") as file:
+        return [json.loads(line) for line in file]
+
+
+def test_run_writes_the_snapshot_files_and_a_manifest(tmp_path, monkeypatch):
+    monkeypatch.setattr(rdw_extract, "PAGE_SIZE", 2)
+    vehicles = vehicle_rows(5)
+    fuel = [
+        {"kenteken": "P0001", "brandstof_omschrijving": "Elektriciteit"},
+        {"kenteken": "P0002", "brandstof_omschrijving": "Elektriciteit"},
+        {"kenteken": "P0002", "brandstof_omschrijving": "Benzine"},
+    ]
+    session = FakeSession(fake_rdw(vehicles, fuel))
+
+    manifest = rdw_extract.run(session, tmp_path, "2026-12-17", "BYD")
+
+    day = "snapshot_date=2026-12-17"
+    assert read_rows(tmp_path / "vehicles" / day / "vehicles.json.gz") == vehicles
+    assert read_rows(tmp_path / "fuel" / day / "fuel.json.gz") == fuel
+    assert json.loads((tmp_path / "manifests" / day / "manifest.json").read_text()) == manifest
+    assert manifest["snapshot_date"] == "2026-12-17"
+    assert manifest["source_refreshed_at"] == "2026-12-16T06:50:41+00:00"
+    assert manifest["vehicles_api_count"] == 5
+    assert manifest["vehicles_rows_written"] == 5
+    assert manifest["fuel_rows_written"] == 3
+    assert manifest["vehicles_without_fuel_rows"] == 3
+
+
+def test_a_second_run_on_the_same_day_replaces_the_files(tmp_path):
+    rdw_extract.run(FakeSession(fake_rdw(vehicle_rows(5))), tmp_path, "2026-12-17", "BYD")
+    rdw_extract.run(FakeSession(fake_rdw(vehicle_rows(4))), tmp_path, "2026-12-17", "BYD")
+
+    day = "snapshot_date=2026-12-17"
+    assert read_rows(tmp_path / "vehicles" / day / "vehicles.json.gz") == vehicle_rows(4)
+    assert [path.name for path in tmp_path.glob("vehicles/*")] == [day]
+
+
+def test_run_writes_nothing_when_the_count_does_not_match(tmp_path):
+    def one_row_short(url, params):
+        response = fake_rdw(vehicle_rows(5))(url, params)
+        if params.get("$select") != "count(*)":
+            response.payload = response.payload[:-1]
+        return response
+
+    with pytest.raises(rdw_extract.ExtractError, match="fetched 4 vehicles but the API counted 5"):
+        rdw_extract.run(FakeSession(one_row_short), tmp_path, "2026-12-17", "BYD")
+
+    assert list(tmp_path.iterdir()) == []

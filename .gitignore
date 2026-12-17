@@ -11,5 +11,8 @@ __pycache__/
 .venv/
 .pytest_cache/
 
+# Output of local extract runs
+data/
+
 # macOS
 .DS_Store

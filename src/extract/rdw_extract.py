@@ -1,9 +1,30 @@
-"""Client for the RDW open data API (the Dutch vehicle register)."""
+"""Daily extract of one brand's vehicles from the RDW open data API.
 
+RDW is the Dutch vehicle register. The script fetches every vehicle of the
+brand, then the fuel rows of those vehicles, reconciles the result with the
+API's own count, and writes one snapshot per day:
+
+    <output-dir>/vehicles/snapshot_date=YYYY-MM-DD/vehicles.json.gz
+    <output-dir>/fuel/snapshot_date=YYYY-MM-DD/fuel.json.gz
+    <output-dir>/manifests/snapshot_date=YYYY-MM-DD/manifest.json
+
+Rows are written exactly as the API returns them, one JSON object per line.
+Nothing is written unless the checks pass, and a second run on the same day
+replaces that day's files.
+
+Usage:
+    python rdw_extract.py --output-dir data/landing
+"""
+
+import argparse
+import gzip
+import json
 import logging
 import os
 import time
+from datetime import date, datetime, timezone
 from email.utils import parsedate_to_datetime
+from pathlib import Path
 
 import requests
 
@@ -137,3 +158,76 @@ def fetch_fuel(session, plates):
         rows.extend(page)
     log.info("fuel: %d rows for %d vehicles", len(rows), len(plates))
     return rows
+
+
+def write_rows(rows, path):
+    """Write rows as gzip-compressed JSON lines, replacing any earlier file."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with gzip.open(path, "wt", encoding="utf-8") as file:
+        for row in rows:
+            file.write(json.dumps(row, ensure_ascii=False) + "\n")
+
+
+def run(session, output_dir, snapshot_date, brand):
+    """Fetch, check, then write. Returns the manifest of the snapshot."""
+    started = time.monotonic()
+    log.info("start: brand=%s snapshot_date=%s output_dir=%s", brand, snapshot_date, output_dir)
+
+    api_count, source_refreshed_at = fetch_vehicle_count(session, brand)
+    log.info("API count: %d vehicles, register refreshed at %s", api_count, source_refreshed_at)
+
+    # Everything is fetched and checked in memory first (about 22,000 rows),
+    # so a failed run never leaves a half-written snapshot behind.
+    vehicles = fetch_vehicles(session, brand)
+    check_vehicles(vehicles, api_count)
+    plates = [row["kenteken"] for row in vehicles]
+    fuel = fetch_fuel(session, plates)
+    plates_with_fuel = {row["kenteken"] for row in fuel}
+
+    partition = f"snapshot_date={snapshot_date}"
+    write_rows(vehicles, output_dir / "vehicles" / partition / "vehicles.json.gz")
+    write_rows(fuel, output_dir / "fuel" / partition / "fuel.json.gz")
+
+    manifest = {
+        "snapshot_date": str(snapshot_date),
+        "brand": brand,
+        "extracted_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+        "source_refreshed_at": source_refreshed_at,
+        "vehicles_api_count": api_count,
+        "vehicles_rows_written": len(vehicles),
+        "fuel_rows_written": len(fuel),
+        "vehicles_without_fuel_rows": len(plates) - len(plates_with_fuel),
+        "duration_seconds": round(time.monotonic() - started, 1),
+    }
+    # The manifest is written last: if it exists, the snapshot is complete.
+    manifest_path = output_dir / "manifests" / partition / "manifest.json"
+    manifest_path.parent.mkdir(parents=True, exist_ok=True)
+    manifest_path.write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
+
+    log.info(
+        "done: %d vehicles and %d fuel rows written in %.1f s",
+        len(vehicles), len(fuel), manifest["duration_seconds"],
+    )
+    return manifest
+
+
+def main():
+    parser = argparse.ArgumentParser(description="Extract one brand's vehicles from the RDW open data API.")
+    parser.add_argument(
+        "--output-dir", required=True, type=Path,
+        help="folder for the snapshot files, locally or a Unity Catalog volume path",
+    )
+    parser.add_argument(
+        "--snapshot-date", type=date.fromisoformat, default=datetime.now(timezone.utc).date(),
+        help="label of this snapshot, YYYY-MM-DD, default today in UTC. "
+             "The API only serves the register as it is now, so this cannot fetch a past day.",
+    )
+    parser.add_argument("--brand", default="BYD", help="value of the 'merk' column to extract")
+    args = parser.parse_args()
+
+    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
+    run(new_session(), args.output_dir, args.snapshot_date, args.brand)
+
+
+if __name__ == "__main__":
+    main()
