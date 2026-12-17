@@ -1,0 +1,5 @@
+# Test configuration only. The extract is a single script, not a package.
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+# Lets the tests do "import rdw_extract" without installing anything.
+pythonpath = ["src/extract"]
