@@ -175,6 +175,10 @@ def run(session, output_dir, snapshot_date, brand):
 
     api_count, source_refreshed_at = fetch_vehicle_count(session, brand)
     log.info("API count: %d vehicles, register refreshed at %s", api_count, source_refreshed_at)
+    if api_count == 0:
+        # Zero rows would reconcile with a zero count, and the empty snapshot
+        # would then become the "current parc" downstream.
+        raise ExtractError(f"the API has no vehicles of brand {brand!r}")
 
     # Everything is fetched and checked in memory first (about 22,000 rows),
     # so a failed run never leaves a half-written snapshot behind.

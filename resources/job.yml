@@ -1,0 +1,57 @@
+# The daily job: fetch today's snapshot, publish the model mapping, then
+# refresh the pipeline. If a task fails, the tasks after it do not run.
+
+resources:
+  jobs:
+    byd_parc_daily:
+      name: byd_parc_daily
+      max_concurrent_runs: 1
+
+      # Every day at 11:00 Amsterdam time. RDW refreshes the register in the
+      # early morning; so far it has finished between about 05:20 and 07:50 UTC.
+      # No pause_status is set on purpose: development mode then pauses the
+      # schedule in the dev target, and it runs in prod.
+      schedule:
+        quartz_cron_expression: "0 0 11 * * ?"
+        timezone_id: Europe/Amsterdam
+
+      # A manual run can extract another brand. A brand without vehicles makes
+      # the extract fail, which is also how the failure alert is tested.
+      parameters:
+        - name: brand
+          default: BYD
+
+      tasks:
+        - task_key: extract
+          environment_key: default
+          spark_python_task:
+            python_file: ../src/extract/rdw_extract.py
+            parameters:
+              - --output-dir
+              - /Volumes/${var.catalog}/${resources.schemas.bronze.name}/${resources.volumes.landing.name}
+              - --brand
+              - "{{job.parameters.brand}}"
+
+        - task_key: publish_mapping
+          environment_key: default
+          spark_python_task:
+            python_file: ../src/extract/publish_mapping.py
+            parameters:
+              - --source
+              - ${workspace.file_path}/reference/model_mapping.csv
+              - --target-dir
+              - /Volumes/${var.catalog}/${resources.schemas.bronze.name}/${resources.volumes.landing.name}/reference
+
+        - task_key: refresh_pipeline
+          depends_on:
+            - task_key: extract
+            - task_key: publish_mapping
+          pipeline_task:
+            pipeline_id: ${resources.pipelines.byd_parc.id}
+
+      # Python script tasks on serverless compute need an environment.
+      # Both scripts use only what the environment already has installed.
+      environments:
+        - environment_key: default
+          spec:
+            environment_version: "4"

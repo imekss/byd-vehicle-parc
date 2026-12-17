@@ -2,8 +2,8 @@
 # Docs: https://docs.databricks.com/dev-tools/bundles/
 #
 # Two targets in one workspace, separated by schema name:
-#   dev   schemas dev_<user>_bronze, _silver, _gold; schedules paused; deployed by hand
-#   prod  schemas bronze, silver, gold; schedules on; deployed from main only
+#   dev   schemas dev_<user>_bronze, _silver, _gold; schedule paused, no alert; deployed by hand
+#   prod  schemas bronze, silver, gold; schedule and failure alert on; deployed from main only
 #
 # No workspace is named here. Both targets use the host from your Databricks
 # CLI profile or from the DATABRICKS_HOST environment variable.
@@ -18,6 +18,9 @@ variables:
   catalog:
     description: Unity Catalog catalog that holds every schema of this project
     default: byd_parc
+  alert_email:
+    description: Address that gets an email when the daily job fails in prod. Defaults to whoever deploys.
+    default: ${workspace.current_user.userName}
 
 targets:
   dev:
@@ -39,3 +42,10 @@ targets:
     permissions:
       - user_name: ${workspace.current_user.userName}
         level: CAN_MANAGE
+    # The failure alert exists in prod only. Runs in dev are started by hand.
+    resources:
+      jobs:
+        byd_parc_daily:
+          email_notifications:
+            on_failure:
+              - ${var.alert_email}
