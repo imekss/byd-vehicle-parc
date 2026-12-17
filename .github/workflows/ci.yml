@@ -1,0 +1,36 @@
+# Checks that run on every pull request and on every push to main.
+# This workflow only checks. The daily schedule lives in the Databricks job.
+#
+# To run the same check locally:
+#   pip install -r requirements-dev.txt
+#   pytest
+
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+# The jobs only read the repository.
+permissions:
+  contents: read
+
+jobs:
+  tests:
+    name: Unit tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: requirements-dev.txt
+
+      - name: Install dependencies
+        run: pip install -r requirements-dev.txt
+
+      - name: Run tests
+        run: pytest -v
