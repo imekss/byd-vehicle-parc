@@ -1,4 +1,5 @@
--- Silver: the current passenger car parc, cleaned.
+-- Silver: the current passenger car parc, cleaned, and what changed between
+-- one snapshot and the next.
 --
 -- The schema names differ between the dev and prod targets, so bronze tables
 -- are read through IDENTIFIER() with pipeline parameters. The catalog must be
@@ -121,3 +122,87 @@ SELECT
 FROM vehicles_current
 GROUP BY kenteken;
 
+
+-- Changes between snapshots -----------------------------------------------------
+-- Every snapshot is compared with the one before it, so the table keeps the
+-- full history of changes. The first snapshot has nothing to compare with and
+-- produces no rows.
+
+CREATE OR REFRESH MATERIALIZED VIEW vehicle_changes
+COMMENT 'Passenger cars that are new, removed or changed compared with the previous snapshot. One row per snapshot date and licence plate.'
+AS
+WITH cars AS (
+  SELECT
+    snapshot_date,
+    kenteken,
+    handelsbenaming,
+    datum_eerste_toelating,
+    datum_eerste_tenaamstelling_in_nederland,
+    datum_tenaamstelling,
+    vervaldatum_apk,
+    catalogusprijs,
+    export_indicator,
+    taxi_indicator
+  FROM IDENTIFIER(:catalog || '.' || :bronze_schema || '.vehicles_raw')
+  WHERE voertuigsoort = 'Personenauto'
+),
+
+snapshots AS (
+  SELECT
+    snapshot_date,
+    lag(snapshot_date) OVER (ORDER BY snapshot_date) AS previous_snapshot_date
+  FROM (SELECT DISTINCT snapshot_date FROM cars)
+),
+
+-- The cars of each snapshot, and next to them the cars of the snapshot before.
+-- Both carry the same snapshot_date so they can be joined plate by plate.
+current_cars AS (
+  SELECT s.snapshot_date, s.previous_snapshot_date, c.* EXCEPT (snapshot_date)
+  FROM snapshots AS s
+  JOIN cars AS c ON c.snapshot_date = s.snapshot_date
+  WHERE s.previous_snapshot_date IS NOT NULL
+),
+
+previous_cars AS (
+  SELECT s.snapshot_date, s.previous_snapshot_date, c.* EXCEPT (snapshot_date)
+  FROM snapshots AS s
+  JOIN cars AS c ON c.snapshot_date = s.previous_snapshot_date
+),
+
+compared AS (
+  SELECT
+    coalesce(cur.snapshot_date, prev.snapshot_date)                   AS snapshot_date,
+    coalesce(cur.previous_snapshot_date, prev.previous_snapshot_date) AS previous_snapshot_date,
+    coalesce(cur.kenteken, prev.kenteken)                             AS kenteken,
+    CASE
+      WHEN prev.kenteken IS NULL THEN 'NEW'
+      WHEN cur.kenteken IS NULL  THEN 'REMOVED'
+      ELSE 'CHANGED'
+    END                                                               AS change_type,
+    -- <=> treats two NULLs as equal, so an empty field that stays empty is no change.
+    array_compact(array(
+      CASE WHEN NOT (cur.handelsbenaming <=> prev.handelsbenaming) THEN 'handelsbenaming' END,
+      CASE WHEN NOT (cur.datum_eerste_toelating <=> prev.datum_eerste_toelating) THEN 'datum_eerste_toelating' END,
+      CASE WHEN NOT (cur.datum_eerste_tenaamstelling_in_nederland <=> prev.datum_eerste_tenaamstelling_in_nederland) THEN 'datum_eerste_tenaamstelling_in_nederland' END,
+      CASE WHEN NOT (cur.datum_tenaamstelling <=> prev.datum_tenaamstelling) THEN 'datum_tenaamstelling' END,
+      CASE WHEN NOT (cur.vervaldatum_apk <=> prev.vervaldatum_apk) THEN 'vervaldatum_apk' END,
+      CASE WHEN NOT (cur.catalogusprijs <=> prev.catalogusprijs) THEN 'catalogusprijs' END,
+      CASE WHEN NOT (cur.export_indicator <=> prev.export_indicator) THEN 'export_indicator' END,
+      CASE WHEN NOT (cur.taxi_indicator <=> prev.taxi_indicator) THEN 'taxi_indicator' END
+    ))                                                                AS changed_columns
+  FROM current_cars AS cur
+  FULL OUTER JOIN previous_cars AS prev
+    ON  prev.snapshot_date = cur.snapshot_date
+    AND prev.kenteken = cur.kenteken
+)
+
+SELECT
+  snapshot_date,
+  previous_snapshot_date,
+  kenteken,
+  change_type,
+  -- For a new or removed car every column differs, so the list is left empty.
+  CASE WHEN change_type = 'CHANGED' THEN changed_columns ELSE array() END AS changed_columns
+FROM compared
+WHERE change_type <> 'CHANGED'
+   OR size(changed_columns) > 0;
