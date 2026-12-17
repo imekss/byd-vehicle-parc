@@ -2,7 +2,7 @@
 # Docs: https://docs.databricks.com/dev-tools/bundles/
 #
 # Two targets in one workspace, separated by schema name:
-#   dev   schemas dev_bronze, dev_silver, dev_gold; schedules paused; deployed by hand
+#   dev   schemas dev_<user>_bronze, _silver, _gold; schedules paused; deployed by hand
 #   prod  schemas bronze, silver, gold; schedules on; deployed from main only
 #
 # No workspace is named here. Both targets use the host from your Databricks
@@ -11,27 +11,21 @@
 bundle:
   name: byd_vehicle_parc
 
+include:
+  - resources/*.yml
+
 variables:
   catalog:
     description: Unity Catalog catalog that holds every schema of this project
     default: byd_parc
-  bronze_schema:
-    description: Schema for raw snapshots as received
-  silver_schema:
-    description: Schema for the cleaned current parc and daily changes
-  gold_schema:
-    description: Schema for the planner marts and the data quality table
 
 targets:
   dev:
-    # Development mode prefixes resource names with "[dev <user>]" and pauses
-    # every schedule, so nothing in dev runs unless it is started by hand.
+    # Development mode prefixes job and pipeline names with "[dev <user>]" and
+    # schema names with "dev_<user>_", and pauses every schedule. Nothing in dev
+    # runs unless it is started by hand, and nothing in dev can touch prod data.
     mode: development
     default: true
-    variables:
-      bronze_schema: dev_bronze
-      silver_schema: dev_silver
-      gold_schema: dev_gold
 
   prod:
     mode: production
@@ -45,7 +39,3 @@ targets:
     permissions:
       - user_name: ${workspace.current_user.userName}
         level: CAN_MANAGE
-    variables:
-      bronze_schema: bronze
-      silver_schema: silver
-      gold_schema: gold
