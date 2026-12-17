@@ -8,9 +8,29 @@
 USE SCHEMA IDENTIFIER(:gold_schema);
 
 
+-- Inputs from bronze and silver ---------------------------------------------------
+-- Each table from another layer is named once, here, in the FROM of a temporary
+-- view, and the queries below use the view names. The pipeline does not see
+-- IDENTIFIER() inside a WITH block as a dependency: it would then build gold
+-- without waiting for the layer below. A temporary view exists only inside the
+-- pipeline.
+
+CREATE TEMPORARY VIEW loaded_vehicles AS
+SELECT * FROM IDENTIFIER(:catalog || '.' || :bronze_schema || '.vehicles_raw');
+
+CREATE TEMPORARY VIEW extract_log AS
+SELECT * FROM IDENTIFIER(:catalog || '.' || :bronze_schema || '.extract_manifests');
+
+CREATE TEMPORARY VIEW mapping AS
+SELECT * FROM IDENTIFIER(:catalog || '.' || :silver_schema || '.model_mapping');
+
+CREATE TEMPORARY VIEW daily_changes AS
+SELECT * FROM IDENTIFIER(:catalog || '.' || :silver_schema || '.vehicle_changes');
+
+
 -- Active parc -------------------------------------------------------------------
 -- The one definition every mart below uses: passenger cars that have not been
--- exported. A temporary view exists only inside the pipeline.
+-- exported.
 
 CREATE TEMPORARY VIEW active_parc AS
 SELECT *
@@ -150,8 +170,8 @@ WITH loaded AS (
                                                             AS cars_missing_nl_registration_date,
     count_if(v.voertuigsoort = 'Personenauto' AND v.vervaldatum_apk IS NULL)
                                                             AS cars_missing_inspection_date
-  FROM IDENTIFIER(:catalog || '.' || :bronze_schema || '.vehicles_raw') AS v
-  LEFT JOIN IDENTIFIER(:catalog || '.' || :silver_schema || '.model_mapping') AS m
+  FROM loaded_vehicles AS v
+  LEFT JOIN mapping AS m
     ON m.handelsbenaming_raw = v.handelsbenaming
   GROUP BY v.snapshot_date
 ),
@@ -162,7 +182,7 @@ changes AS (
     count_if(change_type = 'NEW')     AS new_plates,
     count_if(change_type = 'REMOVED') AS removed_plates,
     count_if(change_type = 'CHANGED') AS changed_plates
-  FROM IDENTIFIER(:catalog || '.' || :silver_schema || '.vehicle_changes')
+  FROM daily_changes
   GROUP BY snapshot_date
 ),
 
@@ -193,7 +213,7 @@ SELECT
   CASE WHEN d.previous_snapshot_date IS NOT NULL THEN coalesce(c.removed_plates, 0) END AS removed_plates,
   CASE WHEN d.previous_snapshot_date IS NOT NULL THEN coalesce(c.changed_plates, 0) END AS changed_plates
 FROM days AS d
-LEFT JOIN IDENTIFIER(:catalog || '.' || :bronze_schema || '.extract_manifests') AS x
+LEFT JOIN extract_log AS x
   ON x.snapshot_date = d.snapshot_date
 LEFT JOIN changes AS c
   ON c.snapshot_date = d.snapshot_date;

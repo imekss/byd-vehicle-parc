@@ -1,12 +1,25 @@
 -- Silver: the current passenger car parc, cleaned, and what changed between
 -- one snapshot and the next.
---
--- The schema names differ between the dev and prod targets, so bronze tables
--- are read through IDENTIFIER() with pipeline parameters. The catalog must be
--- part of the name: a table named through IDENTIFIER() is not looked up in the
--- pipeline's default catalog.
 
 USE SCHEMA IDENTIFIER(:silver_schema);
+
+
+-- Inputs from bronze -------------------------------------------------------------
+-- The schema names differ between the dev and prod targets, so bronze tables
+-- are named through IDENTIFIER() with pipeline parameters. The catalog must be
+-- part of the name: a table named through IDENTIFIER() is not looked up in the
+-- pipeline's default catalog.
+--
+-- Each bronze table is named once, here, in the FROM of a temporary view. The
+-- pipeline does not see IDENTIFIER() inside a WITH block as a dependency: it
+-- would then build silver without waiting for bronze. The queries below use
+-- the view names. A temporary view exists only inside the pipeline.
+
+CREATE TEMPORARY VIEW bronze_vehicles AS
+SELECT * FROM IDENTIFIER(:catalog || '.' || :bronze_schema || '.vehicles_raw');
+
+CREATE TEMPORARY VIEW bronze_fuel AS
+SELECT * FROM IDENTIFIER(:catalog || '.' || :bronze_schema || '.fuel_raw');
 
 
 -- Model mapping ---------------------------------------------------------------
@@ -45,12 +58,12 @@ COMMENT 'Passenger cars in the latest snapshot, one row per licence plate, with 
 AS
 WITH latest_snapshot AS (
   SELECT max(snapshot_date) AS snapshot_date
-  FROM IDENTIFIER(:catalog || '.' || :bronze_schema || '.vehicles_raw')
+  FROM bronze_vehicles
 ),
 
 cars AS (
   SELECT v.*
-  FROM IDENTIFIER(:catalog || '.' || :bronze_schema || '.vehicles_raw') AS v
+  FROM bronze_vehicles AS v
   JOIN latest_snapshot USING (snapshot_date)
   WHERE v.voertuigsoort = 'Personenauto'
 ),
@@ -61,7 +74,7 @@ fuels AS (
   SELECT
     f.kenteken,
     array_sort(collect_set(f.brandstof_omschrijving)) AS fuel_types
-  FROM IDENTIFIER(:catalog || '.' || :bronze_schema || '.fuel_raw') AS f
+  FROM bronze_fuel AS f
   JOIN latest_snapshot USING (snapshot_date)
   GROUP BY f.kenteken
 )
@@ -143,7 +156,7 @@ WITH cars AS (
     catalogusprijs,
     export_indicator,
     taxi_indicator
-  FROM IDENTIFIER(:catalog || '.' || :bronze_schema || '.vehicles_raw')
+  FROM bronze_vehicles
   WHERE voertuigsoort = 'Personenauto'
 ),
 
