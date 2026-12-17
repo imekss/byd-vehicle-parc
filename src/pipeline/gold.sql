@@ -1,4 +1,5 @@
--- Gold: four tables for an aftersales planner.
+-- Gold: four tables for an aftersales planner, and one that says whether
+-- today's numbers can be trusted.
 --
 -- Known limit: the register only shows the cars that are in it today. Monthly
 -- history is rebuilt from their registration dates, so a car that was exported
@@ -125,4 +126,75 @@ SELECT
   round(count(*) * 100.0 / sum(count(*)) OVER (PARTITION BY model), 1)  AS pct_of_model
 FROM active_parc
 GROUP BY model, powertrain;
+
+
+-- Can today's numbers be trusted? --------------------------------------------------
+-- One row per snapshot date, computed from bronze so that every past day keeps
+-- its row.
+
+CREATE OR REFRESH MATERIALIZED VIEW data_quality_daily
+COMMENT 'One row per snapshot date: what the API counted, what was loaded, and the counts a planner should look at before trusting the marts.'
+AS
+WITH loaded AS (
+  SELECT
+    v.snapshot_date,
+    count(*)                                                AS rows_loaded,
+    count_if(v.voertuigsoort = 'Personenauto')              AS passenger_cars,
+    count_if(v.voertuigsoort = 'Personenauto' AND v.export_indicator = 'Ja')
+                                                            AS exported_cars,
+    count_if(v.voertuigsoort = 'Personenauto' AND m.handelsbenaming_raw IS NULL)
+                                                            AS cars_with_unmapped_model,
+    count(DISTINCT CASE WHEN v.voertuigsoort = 'Personenauto' AND m.handelsbenaming_raw IS NULL
+                        THEN v.handelsbenaming END)         AS unmapped_model_names,
+    count_if(v.voertuigsoort = 'Personenauto' AND v.datum_eerste_tenaamstelling_in_nederland IS NULL)
+                                                            AS cars_missing_nl_registration_date,
+    count_if(v.voertuigsoort = 'Personenauto' AND v.vervaldatum_apk IS NULL)
+                                                            AS cars_missing_inspection_date
+  FROM IDENTIFIER(:catalog || '.' || :bronze_schema || '.vehicles_raw') AS v
+  LEFT JOIN IDENTIFIER(:catalog || '.' || :silver_schema || '.model_mapping') AS m
+    ON m.handelsbenaming_raw = v.handelsbenaming
+  GROUP BY v.snapshot_date
+),
+
+changes AS (
+  SELECT
+    snapshot_date,
+    count_if(change_type = 'NEW')     AS new_plates,
+    count_if(change_type = 'REMOVED') AS removed_plates,
+    count_if(change_type = 'CHANGED') AS changed_plates
+  FROM IDENTIFIER(:catalog || '.' || :silver_schema || '.vehicle_changes')
+  GROUP BY snapshot_date
+),
+
+days AS (
+  SELECT
+    *,
+    lag(snapshot_date) OVER (ORDER BY snapshot_date) AS previous_snapshot_date
+  FROM loaded
+)
+
+SELECT
+  d.snapshot_date,
+  x.source_refreshed_at,
+  -- True when RDW had not refreshed the register on the snapshot date.
+  CAST(x.source_refreshed_at AS DATE) < d.snapshot_date AS source_is_stale,
+  x.vehicles_api_count                                  AS api_count,
+  d.rows_loaded,
+  x.vehicles_api_count = d.rows_loaded                  AS counts_match,
+  d.passenger_cars,
+  d.exported_cars,
+  d.unmapped_model_names,
+  d.cars_with_unmapped_model,
+  d.cars_missing_nl_registration_date,
+  d.cars_missing_inspection_date,
+  d.previous_snapshot_date,
+  -- Empty on the first snapshot, which has no previous day to compare with.
+  CASE WHEN d.previous_snapshot_date IS NOT NULL THEN coalesce(c.new_plates, 0) END     AS new_plates,
+  CASE WHEN d.previous_snapshot_date IS NOT NULL THEN coalesce(c.removed_plates, 0) END AS removed_plates,
+  CASE WHEN d.previous_snapshot_date IS NOT NULL THEN coalesce(c.changed_plates, 0) END AS changed_plates
+FROM days AS d
+LEFT JOIN IDENTIFIER(:catalog || '.' || :bronze_schema || '.extract_manifests') AS x
+  ON x.snapshot_date = d.snapshot_date
+LEFT JOIN changes AS c
+  ON c.snapshot_date = d.snapshot_date;
 
