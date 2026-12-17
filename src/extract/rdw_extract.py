@@ -3,10 +3,14 @@
 import logging
 import os
 import time
+from email.utils import parsedate_to_datetime
 
 import requests
 
 BASE_URL = "https://opendata.rdw.nl/resource"
+VEHICLES_DATASET = "m9d7-ebf2"  # one row per registered vehicle, key: kenteken
+
+PAGE_SIZE = 5000
 
 TIMEOUT_SECONDS = 60
 MAX_ATTEMPTS = 5
@@ -59,3 +63,47 @@ def get(session, dataset, params):
             time.sleep(wait)
 
     raise ExtractError(f"{url} failed after {MAX_ATTEMPTS} attempts: {problem}")
+
+
+def fetch_vehicle_count(session, brand):
+    """Ask the API how many vehicles the brand has, and when the data was loaded.
+
+    The count is the control total: the rows fetched afterwards must add up to it.
+    The Last-Modified header is the time RDW last refreshed the dataset. It is
+    kept so that a day on which the register was not refreshed stays visible.
+    """
+    response = get(session, VEHICLES_DATASET, {"$select": "count(*)", "merk": brand})
+    count = int(response.json()[0]["count"])
+    last_modified = response.headers.get("Last-Modified")
+    refreshed_at = parsedate_to_datetime(last_modified).isoformat() if last_modified else None
+    return count, refreshed_at
+
+
+def fetch_vehicles(session, brand):
+    """Fetch every vehicle of the brand, one page at a time.
+
+    Pages are ordered by licence plate. Without a fixed order the API may
+    return the same row on two pages and skip another.
+    """
+    rows = []
+    while True:
+        params = {
+            "merk": brand,
+            "$order": "kenteken",
+            "$limit": PAGE_SIZE,
+            "$offset": len(rows),
+        }
+        page = get(session, VEHICLES_DATASET, params).json()
+        rows.extend(page)
+        log.info("vehicles: page of %d rows, %d rows so far", len(page), len(rows))
+        if len(page) < PAGE_SIZE:  # a short page is the last page
+            return rows
+
+
+def check_vehicles(rows, api_count):
+    """Reconcile the fetched rows with the API's own count before anything is written."""
+    if len(rows) != api_count:
+        raise ExtractError(f"fetched {len(rows)} vehicles but the API counted {api_count}")
+    plates = {row["kenteken"] for row in rows}
+    if len(plates) != len(rows):
+        raise ExtractError(f"{len(rows) - len(plates)} duplicate licence plates in the fetched rows")

@@ -43,6 +43,24 @@ def answers(*results):
     return lambda url, params: queue.pop(0)
 
 
+def fake_rdw(vehicles):
+    """A handler that behaves like the RDW API for the given rows."""
+    def handler(url, params):
+        if params.get("$select") == "count(*)":
+            return FakeResponse(
+                [{"count": str(len(vehicles))}],
+                headers={"Last-Modified": "Wed, 16 Dec 2026 06:50:41 GMT"},
+            )
+        start = params["$offset"]
+        return FakeResponse(vehicles[start:start + params["$limit"]])
+    return handler
+
+
+def vehicle_rows(count):
+    """Vehicle rows with plates P0001, P0002, ... as the API returns them."""
+    return [{"kenteken": f"P{number:04d}", "merk": "BYD"} for number in range(1, count + 1)]
+
+
 @pytest.fixture
 def sleeps(monkeypatch):
     """Replace time.sleep so retry tests run instantly, and record the waits."""
@@ -114,3 +132,53 @@ def test_app_token_is_sent_only_when_the_variable_is_set(monkeypatch):
 
     monkeypatch.setenv("RDW_APP_TOKEN", "test-token")
     assert rdw_extract.new_session().headers["X-App-Token"] == "test-token"
+
+
+# --- vehicles: count, paging and reconciliation --------------------------------
+
+def test_vehicle_count_returns_the_count_and_the_refresh_time():
+    session = FakeSession(fake_rdw(vehicle_rows(7)))
+
+    count, refreshed_at = rdw_extract.fetch_vehicle_count(session, "BYD")
+
+    assert count == 7
+    assert refreshed_at == "2026-12-16T06:50:41+00:00"
+    assert session.calls == [{"$select": "count(*)", "merk": "BYD"}]
+
+
+def test_vehicles_are_fetched_page_by_page_in_plate_order(monkeypatch):
+    monkeypatch.setattr(rdw_extract, "PAGE_SIZE", 3)
+    session = FakeSession(fake_rdw(vehicle_rows(7)))
+
+    rows = rdw_extract.fetch_vehicles(session, "BYD")
+
+    assert rows == vehicle_rows(7)
+    assert [call["$offset"] for call in session.calls] == [0, 3, 6]
+    assert all(call["$order"] == "kenteken" for call in session.calls)
+    assert all(call["merk"] == "BYD" for call in session.calls)
+
+
+def test_paging_stops_when_the_total_is_a_multiple_of_the_page_size(monkeypatch):
+    monkeypatch.setattr(rdw_extract, "PAGE_SIZE", 3)
+    session = FakeSession(fake_rdw(vehicle_rows(6)))
+
+    rows = rdw_extract.fetch_vehicles(session, "BYD")
+
+    assert len(rows) == 6
+    assert len(session.calls) == 3  # two full pages, then an empty one
+
+
+def test_check_passes_when_rows_match_the_api_count():
+    rdw_extract.check_vehicles(vehicle_rows(4), api_count=4)
+
+
+def test_check_fails_when_rows_do_not_match_the_api_count():
+    with pytest.raises(rdw_extract.ExtractError, match="fetched 4 vehicles but the API counted 5"):
+        rdw_extract.check_vehicles(vehicle_rows(4), api_count=5)
+
+
+def test_check_fails_on_duplicate_plates():
+    rows = vehicle_rows(3) + vehicle_rows(1)
+
+    with pytest.raises(rdw_extract.ExtractError, match="1 duplicate licence plates"):
+        rdw_extract.check_vehicles(rows, api_count=4)
