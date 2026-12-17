@@ -1,0 +1,980 @@
+{
+  "datasets": [
+    {
+      "displayName": "Headline figures",
+      "name": "headline",
+      "queryLines": [
+        "SELECT\n",
+        "  (SELECT sum(cars) FROM powertrain_mix) AS active_parc,\n",
+        "  (SELECT sum(new_registrations)\n",
+        "   FROM parc_by_model_month\n",
+        "   WHERE month > add_months(date_trunc('MONTH', current_date()), -12)) AS registrations_last_12_months,\n",
+        "  (SELECT sum(cars)\n",
+        "   FROM inspections_due_by_month\n",
+        "   WHERE due_month >= date_trunc('MONTH', current_date())\n",
+        "     AND due_month < add_months(date_trunc('MONTH', current_date()), 12)) AS inspections_next_12_months\n"
+      ]
+    },
+    {
+      "displayName": "Parc growth by model",
+      "name": "growth",
+      "queryLines": [
+        "-- The six largest models by parc size; the rest is grouped so the chart stays readable.\n",
+        "WITH ranked AS (\n",
+        "  SELECT model, row_number() OVER (ORDER BY max(parc_size) DESC) AS size_rank\n",
+        "  FROM parc_by_model_month\n",
+        "  GROUP BY model\n",
+        ")\n",
+        "SELECT\n",
+        "  p.month,\n",
+        "  CASE WHEN r.size_rank <= 6 THEN p.model ELSE 'Other models' END AS model_group,\n",
+        "  sum(p.new_registrations) AS new_registrations,\n",
+        "  sum(p.parc_size) AS parc_size\n",
+        "FROM parc_by_model_month AS p\n",
+        "JOIN ranked AS r ON r.model = p.model\n",
+        "WHERE p.month > add_months(date_trunc('MONTH', current_date()), -36)\n",
+        "GROUP BY ALL\n"
+      ]
+    },
+    {
+      "displayName": "Inspections due by month",
+      "name": "inspections",
+      "queryLines": [
+        "-- From twelve months back, so overdue inspections stay visible.\n",
+        "SELECT due_month, powertrain, sum(cars) AS cars\n",
+        "FROM inspections_due_by_month\n",
+        "WHERE due_month >= add_months(date_trunc('MONTH', current_date()), -12)\n",
+        "GROUP BY ALL\n"
+      ]
+    },
+    {
+      "displayName": "Age profile",
+      "name": "age",
+      "queryLines": [
+        "SELECT age_band, powertrain, sum(cars) AS cars\n",
+        "FROM parc_age_profile\n",
+        "GROUP BY ALL\n"
+      ]
+    },
+    {
+      "displayName": "Powertrain mix by model",
+      "name": "powertrain",
+      "queryLines": [
+        "SELECT model, powertrain, cars\n",
+        "FROM powertrain_mix\n"
+      ]
+    },
+    {
+      "displayName": "Data quality, last 14 snapshots",
+      "name": "quality",
+      "queryLines": [
+        "SELECT\n",
+        "  snapshot_date,\n",
+        "  source_is_stale,\n",
+        "  api_count,\n",
+        "  rows_loaded,\n",
+        "  counts_match,\n",
+        "  passenger_cars,\n",
+        "  exported_cars,\n",
+        "  unmapped_model_names,\n",
+        "  new_plates,\n",
+        "  removed_plates\n",
+        "FROM data_quality_daily\n",
+        "ORDER BY snapshot_date DESC\n",
+        "LIMIT 14\n"
+      ]
+    }
+  ],
+  "pages": [
+    {
+      "displayName": "Parc overview",
+      "layout": [
+        {
+          "position": {
+            "height": 2,
+            "width": 6,
+            "x": 0,
+            "y": 0
+          },
+          "widget": {
+            "multilineTextboxSpec": {
+              "lines": [
+                "# BYD passenger cars in the Netherlands\n",
+                "Source: the open data of RDW, the Dutch vehicle register, one snapshot per day. All charts show the active parc: passenger cars registered under the brand BYD that have not been exported."
+              ]
+            },
+            "name": "intro"
+          }
+        },
+        {
+          "position": {
+            "height": 2,
+            "width": 2,
+            "x": 0,
+            "y": 2
+          },
+          "widget": {
+            "name": "active_parc",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "headline",
+                  "disaggregated": false,
+                  "fields": [
+                    {
+                      "expression": "SUM(`active_parc`)",
+                      "name": "sum(active_parc)"
+                    }
+                  ]
+                }
+              }
+            ],
+            "spec": {
+              "encodings": {
+                "value": {
+                  "displayName": "Active parc",
+                  "fieldName": "sum(active_parc)",
+                  "format": {
+                    "type": "number-plain",
+                    "abbreviation": "none",
+                    "decimalPlaces": {
+                      "type": "max",
+                      "places": 0
+                    }
+                  }
+                }
+              },
+              "frame": {
+                "showTitle": true,
+                "title": "Active parc"
+              },
+              "version": 2,
+              "widgetType": "counter"
+            }
+          }
+        },
+        {
+          "position": {
+            "height": 2,
+            "width": 2,
+            "x": 2,
+            "y": 2
+          },
+          "widget": {
+            "name": "registrations_12m",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "headline",
+                  "disaggregated": false,
+                  "fields": [
+                    {
+                      "expression": "SUM(`registrations_last_12_months`)",
+                      "name": "sum(registrations_last_12_months)"
+                    }
+                  ]
+                }
+              }
+            ],
+            "spec": {
+              "encodings": {
+                "value": {
+                  "displayName": "New registrations, last 12 months",
+                  "fieldName": "sum(registrations_last_12_months)",
+                  "format": {
+                    "type": "number-plain",
+                    "abbreviation": "none",
+                    "decimalPlaces": {
+                      "type": "max",
+                      "places": 0
+                    }
+                  }
+                }
+              },
+              "frame": {
+                "showTitle": true,
+                "title": "New registrations, last 12 months"
+              },
+              "version": 2,
+              "widgetType": "counter"
+            }
+          }
+        },
+        {
+          "position": {
+            "height": 2,
+            "width": 2,
+            "x": 4,
+            "y": 2
+          },
+          "widget": {
+            "name": "inspections_12m",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "headline",
+                  "disaggregated": false,
+                  "fields": [
+                    {
+                      "expression": "SUM(`inspections_next_12_months`)",
+                      "name": "sum(inspections_next_12_months)"
+                    }
+                  ]
+                }
+              }
+            ],
+            "spec": {
+              "encodings": {
+                "value": {
+                  "displayName": "Inspections due, next 12 months",
+                  "fieldName": "sum(inspections_next_12_months)",
+                  "format": {
+                    "type": "number-plain",
+                    "abbreviation": "none",
+                    "decimalPlaces": {
+                      "type": "max",
+                      "places": 0
+                    }
+                  }
+                }
+              },
+              "frame": {
+                "showTitle": true,
+                "title": "Inspections due, next 12 months"
+              },
+              "version": 2,
+              "widgetType": "counter"
+            }
+          }
+        },
+        {
+          "position": {
+            "height": 6,
+            "width": 3,
+            "x": 0,
+            "y": 4
+          },
+          "widget": {
+            "name": "parc_size",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "growth",
+                  "disaggregated": false,
+                  "fields": [
+                    {
+                      "expression": "DATE_TRUNC(\"MONTH\", `month`)",
+                      "name": "monthly(month)"
+                    },
+                    {
+                      "expression": "SUM(`parc_size`)",
+                      "name": "sum(parc_size)"
+                    },
+                    {
+                      "expression": "`model_group`",
+                      "name": "model_group"
+                    }
+                  ]
+                }
+              }
+            ],
+            "spec": {
+              "encodings": {
+                "color": {
+                  "displayName": "Model group",
+                  "fieldName": "model_group",
+                  "scale": {
+                    "type": "categorical"
+                  }
+                },
+                "x": {
+                  "axis": {
+                    "title": "Month of first Dutch registration"
+                  },
+                  "displayName": "Month of first Dutch registration",
+                  "fieldName": "monthly(month)",
+                  "scale": {
+                    "type": "temporal"
+                  }
+                },
+                "y": {
+                  "axis": {
+                    "title": "Cars in the parc"
+                  },
+                  "displayName": "Cars in the parc",
+                  "fieldName": "sum(parc_size)",
+                  "scale": {
+                    "type": "quantitative"
+                  }
+                }
+              },
+              "frame": {
+                "showTitle": true,
+                "title": "How fast is the parc growing?"
+              },
+              "version": 3,
+              "widgetType": "line"
+            }
+          }
+        },
+        {
+          "position": {
+            "height": 6,
+            "width": 3,
+            "x": 3,
+            "y": 4
+          },
+          "widget": {
+            "name": "new_registrations",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "growth",
+                  "disaggregated": false,
+                  "fields": [
+                    {
+                      "expression": "DATE_TRUNC(\"MONTH\", `month`)",
+                      "name": "monthly(month)"
+                    },
+                    {
+                      "expression": "SUM(`new_registrations`)",
+                      "name": "sum(new_registrations)"
+                    },
+                    {
+                      "expression": "`model_group`",
+                      "name": "model_group"
+                    }
+                  ]
+                }
+              }
+            ],
+            "spec": {
+              "encodings": {
+                "color": {
+                  "displayName": "Model group",
+                  "fieldName": "model_group",
+                  "scale": {
+                    "type": "categorical"
+                  }
+                },
+                "x": {
+                  "axis": {
+                    "title": "Month of first Dutch registration"
+                  },
+                  "displayName": "Month of first Dutch registration",
+                  "fieldName": "monthly(month)",
+                  "scale": {
+                    "type": "temporal"
+                  }
+                },
+                "y": {
+                  "axis": {
+                    "title": "New cars"
+                  },
+                  "displayName": "New cars",
+                  "fieldName": "sum(new_registrations)",
+                  "scale": {
+                    "type": "quantitative"
+                  }
+                }
+              },
+              "frame": {
+                "showTitle": true,
+                "title": "New registrations per month"
+              },
+              "version": 3,
+              "widgetType": "bar"
+            }
+          }
+        },
+        {
+          "position": {
+            "height": 6,
+            "width": 6,
+            "x": 0,
+            "y": 10
+          },
+          "widget": {
+            "name": "inspections_due",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "inspections",
+                  "disaggregated": false,
+                  "fields": [
+                    {
+                      "expression": "`powertrain`",
+                      "name": "powertrain"
+                    },
+                    {
+                      "expression": "DATE_TRUNC(\"MONTH\", `due_month`)",
+                      "name": "monthly(due_month)"
+                    },
+                    {
+                      "expression": "SUM(`cars`)",
+                      "name": "sum(cars)"
+                    }
+                  ]
+                }
+              }
+            ],
+            "spec": {
+              "data": {
+                "queryName": "main_query"
+              },
+              "encodings": {
+                "color": {
+                  "displayName": "Powertrain",
+                  "fieldName": "powertrain",
+                  "scale": {
+                    "type": "categorical"
+                  }
+                },
+                "x": {
+                  "axis": {
+                    "title": "Month the periodic inspection is due"
+                  },
+                  "displayName": "Month the periodic inspection is due",
+                  "fieldName": "monthly(due_month)",
+                  "scale": {
+                    "type": "temporal"
+                  }
+                },
+                "y": {
+                  "axis": {
+                    "title": "Cars"
+                  },
+                  "displayName": "Cars",
+                  "fieldName": "sum(cars)",
+                  "scale": {
+                    "type": "quantitative"
+                  }
+                }
+              },
+              "frame": {
+                "showTitle": true,
+                "title": {
+                  "fields": [],
+                  "value": "When does workshop load arrive?"
+                }
+              },
+              "version": 3,
+              "widgetType": "bar"
+            }
+          }
+        },
+        {
+          "position": {
+            "height": 6,
+            "width": 3,
+            "x": 0,
+            "y": 16
+          },
+          "widget": {
+            "name": "age_profile",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "age",
+                  "disaggregated": false,
+                  "fields": [
+                    {
+                      "expression": "`age_band`",
+                      "name": "age_band"
+                    },
+                    {
+                      "expression": "SUM(`cars`)",
+                      "name": "sum(cars)"
+                    },
+                    {
+                      "expression": "`powertrain`",
+                      "name": "powertrain"
+                    }
+                  ]
+                }
+              }
+            ],
+            "spec": {
+              "encodings": {
+                "color": {
+                  "displayName": "Powertrain",
+                  "fieldName": "powertrain",
+                  "scale": {
+                    "type": "categorical"
+                  }
+                },
+                "x": {
+                  "axis": {
+                    "title": "Age since first registration"
+                  },
+                  "displayName": "Age since first registration",
+                  "fieldName": "age_band",
+                  "scale": {
+                    "type": "categorical"
+                  }
+                },
+                "y": {
+                  "axis": {
+                    "title": "Cars"
+                  },
+                  "displayName": "Cars",
+                  "fieldName": "sum(cars)",
+                  "scale": {
+                    "type": "quantitative"
+                  }
+                }
+              },
+              "frame": {
+                "showTitle": true,
+                "title": "How old is the parc?"
+              },
+              "version": 3,
+              "widgetType": "bar"
+            }
+          }
+        },
+        {
+          "position": {
+            "height": 6,
+            "width": 3,
+            "x": 3,
+            "y": 16
+          },
+          "widget": {
+            "name": "powertrain_mix",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "powertrain",
+                  "disaggregated": false,
+                  "fields": [
+                    {
+                      "expression": "`model`",
+                      "name": "model"
+                    },
+                    {
+                      "expression": "SUM(`cars`)",
+                      "name": "sum(cars)"
+                    },
+                    {
+                      "expression": "`powertrain`",
+                      "name": "powertrain"
+                    }
+                  ]
+                }
+              }
+            ],
+            "spec": {
+              "encodings": {
+                "color": {
+                  "displayName": "Powertrain",
+                  "fieldName": "powertrain",
+                  "scale": {
+                    "type": "categorical"
+                  }
+                },
+                "x": {
+                  "axis": {
+                    "title": "Model"
+                  },
+                  "displayName": "Model",
+                  "fieldName": "model",
+                  "scale": {
+                    "type": "categorical",
+                    "sort": {
+                      "by": "y-reversed"
+                    }
+                  }
+                },
+                "y": {
+                  "axis": {
+                    "title": "Cars"
+                  },
+                  "displayName": "Cars",
+                  "fieldName": "sum(cars)",
+                  "scale": {
+                    "type": "quantitative"
+                  }
+                }
+              },
+              "frame": {
+                "showTitle": true,
+                "title": "Which models also need engine service parts?"
+              },
+              "version": 3,
+              "widgetType": "bar"
+            }
+          }
+        },
+        {
+          "position": {
+            "height": 5,
+            "width": 6,
+            "x": 0,
+            "y": 22
+          },
+          "widget": {
+            "name": "data_quality",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "quality",
+                  "disaggregated": true,
+                  "fields": [
+                    {
+                      "expression": "`snapshot_date`",
+                      "name": "snapshot_date"
+                    },
+                    {
+                      "expression": "`source_is_stale`",
+                      "name": "source_is_stale"
+                    },
+                    {
+                      "expression": "`api_count`",
+                      "name": "api_count"
+                    },
+                    {
+                      "expression": "`rows_loaded`",
+                      "name": "rows_loaded"
+                    },
+                    {
+                      "expression": "`counts_match`",
+                      "name": "counts_match"
+                    },
+                    {
+                      "expression": "`passenger_cars`",
+                      "name": "passenger_cars"
+                    },
+                    {
+                      "expression": "`exported_cars`",
+                      "name": "exported_cars"
+                    },
+                    {
+                      "expression": "`unmapped_model_names`",
+                      "name": "unmapped_model_names"
+                    },
+                    {
+                      "expression": "`new_plates`",
+                      "name": "new_plates"
+                    },
+                    {
+                      "expression": "`removed_plates`",
+                      "name": "removed_plates"
+                    }
+                  ]
+                }
+              }
+            ],
+            "spec": {
+              "allowHTMLByDefault": false,
+              "condensed": true,
+              "encodings": {
+                "columns": [
+                  {
+                    "fieldName": "snapshot_date",
+                    "displayName": "Snapshot",
+                    "title": "Snapshot",
+                    "type": "date",
+                    "displayAs": "datetime",
+                    "order": 100000,
+                    "visible": true,
+                    "alignContent": "left",
+                    "allowHTML": false,
+                    "allowSearch": false,
+                    "booleanValues": [
+                      "false",
+                      "true"
+                    ],
+                    "highlightLinks": false,
+                    "imageHeight": "",
+                    "imageWidth": "",
+                    "imageTitleTemplate": "{{ @ }}",
+                    "imageUrlTemplate": "{{ @ }}",
+                    "linkOpenInNewTab": true,
+                    "linkTextTemplate": "{{ @ }}",
+                    "linkTitleTemplate": "{{ @ }}",
+                    "linkUrlTemplate": "{{ @ }}",
+                    "preserveWhitespace": false,
+                    "useMonospaceFont": false,
+                    "dateTimeFormat": "YYYY-MM-DD"
+                  },
+                  {
+                    "fieldName": "source_is_stale",
+                    "displayName": "Source stale",
+                    "title": "Source stale",
+                    "type": "boolean",
+                    "displayAs": "boolean",
+                    "order": 100001,
+                    "visible": true,
+                    "alignContent": "left",
+                    "allowHTML": false,
+                    "allowSearch": false,
+                    "booleanValues": [
+                      "false",
+                      "true"
+                    ],
+                    "highlightLinks": false,
+                    "imageHeight": "",
+                    "imageWidth": "",
+                    "imageTitleTemplate": "{{ @ }}",
+                    "imageUrlTemplate": "{{ @ }}",
+                    "linkOpenInNewTab": true,
+                    "linkTextTemplate": "{{ @ }}",
+                    "linkTitleTemplate": "{{ @ }}",
+                    "linkUrlTemplate": "{{ @ }}",
+                    "preserveWhitespace": false,
+                    "useMonospaceFont": false
+                  },
+                  {
+                    "fieldName": "api_count",
+                    "displayName": "API count",
+                    "title": "API count",
+                    "type": "integer",
+                    "displayAs": "number",
+                    "order": 100002,
+                    "visible": true,
+                    "alignContent": "right",
+                    "allowHTML": false,
+                    "allowSearch": false,
+                    "booleanValues": [
+                      "false",
+                      "true"
+                    ],
+                    "highlightLinks": false,
+                    "imageHeight": "",
+                    "imageWidth": "",
+                    "imageTitleTemplate": "{{ @ }}",
+                    "imageUrlTemplate": "{{ @ }}",
+                    "linkOpenInNewTab": true,
+                    "linkTextTemplate": "{{ @ }}",
+                    "linkTitleTemplate": "{{ @ }}",
+                    "linkUrlTemplate": "{{ @ }}",
+                    "preserveWhitespace": false,
+                    "useMonospaceFont": false,
+                    "numberFormat": "0,0"
+                  },
+                  {
+                    "fieldName": "rows_loaded",
+                    "displayName": "Rows loaded",
+                    "title": "Rows loaded",
+                    "type": "integer",
+                    "displayAs": "number",
+                    "order": 100003,
+                    "visible": true,
+                    "alignContent": "right",
+                    "allowHTML": false,
+                    "allowSearch": false,
+                    "booleanValues": [
+                      "false",
+                      "true"
+                    ],
+                    "highlightLinks": false,
+                    "imageHeight": "",
+                    "imageWidth": "",
+                    "imageTitleTemplate": "{{ @ }}",
+                    "imageUrlTemplate": "{{ @ }}",
+                    "linkOpenInNewTab": true,
+                    "linkTextTemplate": "{{ @ }}",
+                    "linkTitleTemplate": "{{ @ }}",
+                    "linkUrlTemplate": "{{ @ }}",
+                    "preserveWhitespace": false,
+                    "useMonospaceFont": false,
+                    "numberFormat": "0,0"
+                  },
+                  {
+                    "fieldName": "counts_match",
+                    "displayName": "Counts match",
+                    "title": "Counts match",
+                    "type": "boolean",
+                    "displayAs": "boolean",
+                    "order": 100004,
+                    "visible": true,
+                    "alignContent": "left",
+                    "allowHTML": false,
+                    "allowSearch": false,
+                    "booleanValues": [
+                      "false",
+                      "true"
+                    ],
+                    "highlightLinks": false,
+                    "imageHeight": "",
+                    "imageWidth": "",
+                    "imageTitleTemplate": "{{ @ }}",
+                    "imageUrlTemplate": "{{ @ }}",
+                    "linkOpenInNewTab": true,
+                    "linkTextTemplate": "{{ @ }}",
+                    "linkTitleTemplate": "{{ @ }}",
+                    "linkUrlTemplate": "{{ @ }}",
+                    "preserveWhitespace": false,
+                    "useMonospaceFont": false
+                  },
+                  {
+                    "fieldName": "passenger_cars",
+                    "displayName": "Passenger cars",
+                    "title": "Passenger cars",
+                    "type": "integer",
+                    "displayAs": "number",
+                    "order": 100005,
+                    "visible": true,
+                    "alignContent": "right",
+                    "allowHTML": false,
+                    "allowSearch": false,
+                    "booleanValues": [
+                      "false",
+                      "true"
+                    ],
+                    "highlightLinks": false,
+                    "imageHeight": "",
+                    "imageWidth": "",
+                    "imageTitleTemplate": "{{ @ }}",
+                    "imageUrlTemplate": "{{ @ }}",
+                    "linkOpenInNewTab": true,
+                    "linkTextTemplate": "{{ @ }}",
+                    "linkTitleTemplate": "{{ @ }}",
+                    "linkUrlTemplate": "{{ @ }}",
+                    "preserveWhitespace": false,
+                    "useMonospaceFont": false,
+                    "numberFormat": "0,0"
+                  },
+                  {
+                    "fieldName": "exported_cars",
+                    "displayName": "Exported",
+                    "title": "Exported",
+                    "type": "integer",
+                    "displayAs": "number",
+                    "order": 100006,
+                    "visible": true,
+                    "alignContent": "right",
+                    "allowHTML": false,
+                    "allowSearch": false,
+                    "booleanValues": [
+                      "false",
+                      "true"
+                    ],
+                    "highlightLinks": false,
+                    "imageHeight": "",
+                    "imageWidth": "",
+                    "imageTitleTemplate": "{{ @ }}",
+                    "imageUrlTemplate": "{{ @ }}",
+                    "linkOpenInNewTab": true,
+                    "linkTextTemplate": "{{ @ }}",
+                    "linkTitleTemplate": "{{ @ }}",
+                    "linkUrlTemplate": "{{ @ }}",
+                    "preserveWhitespace": false,
+                    "useMonospaceFont": false,
+                    "numberFormat": "0,0"
+                  },
+                  {
+                    "fieldName": "unmapped_model_names",
+                    "displayName": "Unmapped model names",
+                    "title": "Unmapped model names",
+                    "type": "integer",
+                    "displayAs": "number",
+                    "order": 100007,
+                    "visible": true,
+                    "alignContent": "right",
+                    "allowHTML": false,
+                    "allowSearch": false,
+                    "booleanValues": [
+                      "false",
+                      "true"
+                    ],
+                    "highlightLinks": false,
+                    "imageHeight": "",
+                    "imageWidth": "",
+                    "imageTitleTemplate": "{{ @ }}",
+                    "imageUrlTemplate": "{{ @ }}",
+                    "linkOpenInNewTab": true,
+                    "linkTextTemplate": "{{ @ }}",
+                    "linkTitleTemplate": "{{ @ }}",
+                    "linkUrlTemplate": "{{ @ }}",
+                    "preserveWhitespace": false,
+                    "useMonospaceFont": false,
+                    "numberFormat": "0,0"
+                  },
+                  {
+                    "fieldName": "new_plates",
+                    "displayName": "New plates",
+                    "title": "New plates",
+                    "type": "integer",
+                    "displayAs": "number",
+                    "order": 100008,
+                    "visible": true,
+                    "alignContent": "right",
+                    "allowHTML": false,
+                    "allowSearch": false,
+                    "booleanValues": [
+                      "false",
+                      "true"
+                    ],
+                    "highlightLinks": false,
+                    "imageHeight": "",
+                    "imageWidth": "",
+                    "imageTitleTemplate": "{{ @ }}",
+                    "imageUrlTemplate": "{{ @ }}",
+                    "linkOpenInNewTab": true,
+                    "linkTextTemplate": "{{ @ }}",
+                    "linkTitleTemplate": "{{ @ }}",
+                    "linkUrlTemplate": "{{ @ }}",
+                    "preserveWhitespace": false,
+                    "useMonospaceFont": false,
+                    "numberFormat": "0,0"
+                  },
+                  {
+                    "fieldName": "removed_plates",
+                    "displayName": "Removed plates",
+                    "title": "Removed plates",
+                    "type": "integer",
+                    "displayAs": "number",
+                    "order": 100009,
+                    "visible": true,
+                    "alignContent": "right",
+                    "allowHTML": false,
+                    "allowSearch": false,
+                    "booleanValues": [
+                      "false",
+                      "true"
+                    ],
+                    "highlightLinks": false,
+                    "imageHeight": "",
+                    "imageWidth": "",
+                    "imageTitleTemplate": "{{ @ }}",
+                    "imageUrlTemplate": "{{ @ }}",
+                    "linkOpenInNewTab": true,
+                    "linkTextTemplate": "{{ @ }}",
+                    "linkTitleTemplate": "{{ @ }}",
+                    "linkUrlTemplate": "{{ @ }}",
+                    "preserveWhitespace": false,
+                    "useMonospaceFont": false,
+                    "numberFormat": "0,0"
+                  }
+                ]
+              },
+              "frame": {
+                "showTitle": true,
+                "title": "Can today's numbers be trusted?"
+              },
+              "invisibleColumns": [],
+              "itemsPerPage": 25,
+              "paginationSize": "default",
+              "version": 1,
+              "widgetType": "table",
+              "withRowNumber": false
+            }
+          }
+        }
+      ],
+      "name": "overview",
+      "pageType": "PAGE_TYPE_CANVAS"
+    }
+  ]
+}
