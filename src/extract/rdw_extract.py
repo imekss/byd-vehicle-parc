@@ -9,8 +9,15 @@ import requests
 
 BASE_URL = "https://opendata.rdw.nl/resource"
 VEHICLES_DATASET = "m9d7-ebf2"  # one row per registered vehicle, key: kenteken
+FUEL_DATASET = "8ys7-d773"  # one row per vehicle and fuel, no brand column
 
 PAGE_SIZE = 5000
+# The fuel dataset can only be filtered by plate, and the plates travel in the
+# URL. 1,000 plates per request works and 2,000 is refused as too long.
+FUEL_BATCH_SIZE = 500
+# Without $limit the API returns 1,000 rows at most. A vehicle has one to three
+# fuel rows, so this leaves room.
+FUEL_ROW_LIMIT = 10 * FUEL_BATCH_SIZE
 
 TIMEOUT_SECONDS = 60
 MAX_ATTEMPTS = 5
@@ -107,3 +114,26 @@ def check_vehicles(rows, api_count):
     plates = {row["kenteken"] for row in rows}
     if len(plates) != len(rows):
         raise ExtractError(f"{len(rows) - len(plates)} duplicate licence plates in the fetched rows")
+
+
+def fetch_fuel(session, plates):
+    """Fetch the fuel rows of the given vehicles, a batch of plates at a time.
+
+    A plug-in hybrid has two rows (electricity and petrol), a battery-electric
+    car has one. Some vehicles have none; that is counted, not treated as an error.
+    """
+    rows = []
+    for start in range(0, len(plates), FUEL_BATCH_SIZE):
+        batch = plates[start:start + FUEL_BATCH_SIZE]
+        quoted = ",".join(f"'{plate}'" for plate in batch)
+        params = {
+            "$where": f"kenteken in ({quoted})",
+            "$order": "kenteken, brandstof_volgnummer",
+            "$limit": FUEL_ROW_LIMIT,
+        }
+        page = get(session, FUEL_DATASET, params).json()
+        if len(page) >= FUEL_ROW_LIMIT:
+            raise ExtractError("a fuel batch reached the row limit, so rows may be missing")
+        rows.extend(page)
+    log.info("fuel: %d rows for %d vehicles", len(rows), len(plates))
+    return rows

@@ -4,6 +4,8 @@ FakeSession stands in for requests.Session. Each test gives it a handler, a
 function that receives the request and returns the response to give back.
 """
 
+import re
+
 import pytest
 import requests
 
@@ -43,9 +45,12 @@ def answers(*results):
     return lambda url, params: queue.pop(0)
 
 
-def fake_rdw(vehicles):
+def fake_rdw(vehicles, fuel=()):
     """A handler that behaves like the RDW API for the given rows."""
     def handler(url, params):
+        if rdw_extract.FUEL_DATASET in url:
+            asked = set(re.findall(r"'(\w+)'", params["$where"]))
+            return FakeResponse([row for row in fuel if row["kenteken"] in asked])
         if params.get("$select") == "count(*)":
             return FakeResponse(
                 [{"count": str(len(vehicles))}],
@@ -182,3 +187,35 @@ def test_check_fails_on_duplicate_plates():
 
     with pytest.raises(rdw_extract.ExtractError, match="1 duplicate licence plates"):
         rdw_extract.check_vehicles(rows, api_count=4)
+
+
+# --- fuel: batches of plates ----------------------------------------------------
+
+def test_fuel_is_fetched_in_batches_of_plates(monkeypatch):
+    monkeypatch.setattr(rdw_extract, "FUEL_BATCH_SIZE", 2)
+    fuel = [
+        {"kenteken": "P0001", "brandstof_omschrijving": "Elektriciteit"},
+        {"kenteken": "P0002", "brandstof_omschrijving": "Elektriciteit"},
+        {"kenteken": "P0002", "brandstof_omschrijving": "Benzine"},
+        {"kenteken": "P0005", "brandstof_omschrijving": "Elektriciteit"},
+        {"kenteken": "X9999", "brandstof_omschrijving": "Diesel"},  # not asked for
+    ]
+    session = FakeSession(fake_rdw([], fuel))
+
+    rows = rdw_extract.fetch_fuel(session, ["P0001", "P0002", "P0003", "P0004", "P0005"])
+
+    assert rows == fuel[:4]
+    assert [call["$where"] for call in session.calls] == [
+        "kenteken in ('P0001','P0002')",
+        "kenteken in ('P0003','P0004')",
+        "kenteken in ('P0005')",
+    ]
+
+
+def test_fuel_fetch_fails_when_a_batch_reaches_the_row_limit(monkeypatch):
+    monkeypatch.setattr(rdw_extract, "FUEL_ROW_LIMIT", 2)
+    fuel = [{"kenteken": "P0001"}, {"kenteken": "P0001"}]
+    session = FakeSession(fake_rdw([], fuel))
+
+    with pytest.raises(rdw_extract.ExtractError, match="row limit"):
+        rdw_extract.fetch_fuel(session, ["P0001"])
