@@ -1,0 +1,3 @@
+# What the extract and its tests need. Used locally and by CI.
+requests>=2.31
+pytest>=8
