@@ -1,0 +1,27 @@
+# The brand comparison: a second Lakeflow declarative pipeline, next to the BYD
+# pipeline and independent of it. It has its own source folder, its own landing
+# volume and its own tables (market_...) in the same three schemas. A failure
+# here does not stop the BYD pipeline.
+
+resources:
+  pipelines:
+    market:
+      name: byd_parc_market
+      serverless: true
+      catalog: ${var.catalog}
+      # Default schema for names that are not qualified. Every SQL file sets
+      # its own schema with USE SCHEMA, so this is only a fallback.
+      schema: ${resources.schemas.bronze.name}
+      root_path: ../src/market_pipeline
+
+      libraries:
+        - glob:
+            include: ../src/market_pipeline/**
+
+      # Read in the SQL files as :name
+      parameters:
+        catalog: ${var.catalog}
+        bronze_schema: ${resources.schemas.bronze.name}
+        silver_schema: ${resources.schemas.silver.name}
+        gold_schema: ${resources.schemas.gold.name}
+        landing_path: /Volumes/${var.catalog}/${resources.schemas.bronze.name}/${resources.volumes.market_landing.name}
