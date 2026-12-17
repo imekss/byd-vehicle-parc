@@ -274,3 +274,13 @@ def test_run_writes_nothing_when_the_count_does_not_match(tmp_path):
         rdw_extract.run(FakeSession(one_row_short), tmp_path, "2026-12-17", "BYD")
 
     assert list(tmp_path.iterdir()) == []
+
+
+def test_run_fails_when_the_brand_has_no_vehicles(tmp_path):
+    session = FakeSession(fake_rdw([]))
+
+    with pytest.raises(rdw_extract.ExtractError, match="no vehicles of brand 'NO_SUCH_BRAND'"):
+        rdw_extract.run(session, tmp_path, "2026-12-17", "NO_SUCH_BRAND")
+
+    assert list(tmp_path.iterdir()) == []
+    assert len(session.calls) == 1  # stopped after the count request
