@@ -6,6 +6,9 @@ turns it into a small set of tables for aftersales planning: how fast the parc
 grows, how old it is, when inspections are due, and how much of it also has a
 combustion engine.
 
+A second, separate pipeline puts BYD next to a few other brands, to show
+where BYD stands and what its aftersales load may look like in a few years.
+
 It runs on Databricks, is deployed with a Databricks Asset Bundle, and works on
 Databricks Free Edition.
 
@@ -21,8 +24,30 @@ Databricks Free Edition.
 
 The active parc is every passenger car that has not been exported. All four
 planning tables use that one definition. Current figures are on the dashboard
-`BYD vehicle parc`, which reads the gold tables; this README does not repeat
-them.
+`BYD vehicle parc`, which reads the gold tables; the text of this README does
+not repeat them.
+
+![The dashboard BYD vehicle parc](docs/byd-dashboard.png)
+
+*The top of the dashboard on 18 December 2026.*
+
+### BYD next to other brands
+
+| Gold table | Question |
+|---|---|
+| `market_registrations_by_month` | Who is selling, and is BYD gaining on the others? |
+| `market_age_profile` | Whose cars are old enough to need workshop work? |
+| `market_parc_by_brand` | How large is each brand's parc, and how is it powered? |
+| `market_data_quality_daily` | Can today's comparison be trusted? |
+
+The brands are listed in `reference/brand_groups.csv`: BYD, Tesla, Lynk & Co
+and Leapmotor. The file also joins spellings of one brand: the register holds
+Tesla as `TESLA` and as `TESLA MOTORS`. Adding a brand is one line in that
+file. The dashboard `BYD and other brands` reads these tables.
+
+![The dashboard BYD and other brands](docs/brand-comparison-dashboard.png)
+
+*The top of the comparison dashboard on 18 December 2026.*
 
 ## How it works
 
@@ -49,6 +74,14 @@ One job runs every day at 11:00 Europe/Amsterdam, after RDW's morning refresh.
 
 If the extract fails, the pipeline does not run, and the job sends an email.
 
+The brand comparison is a second job, at 11:30, with a pipeline of its own
+(`src/market_pipeline/*.sql`) and its own landing volume. It uses the same
+extract script, started with the brand groups file instead of one brand. Its
+tables carry the prefix `market_` in the same three schemas. It keeps the 14
+most recent snapshots and removes older ones
+(`src/extract/remove_old_snapshots.py`). The BYD job does not depend on it: if
+the comparison fails, the BYD tables are still built.
+
 ## Data quality checks
 
 - The extract fails when the rows fetched differ from the API count, when a
@@ -62,6 +95,13 @@ If the extract fails, the pipeline does not run, and the job sends an email.
   tab; unmapped model names are also counted per day in `data_quality_daily`.
 - `data_quality_daily` also records whether RDW had refreshed the register on
   the snapshot date.
+- In the brand comparison, the extract also fails when a brand in the file has
+  no vehicles in the register, for example after a typing error. The pipeline
+  update fails when a plate is missing or appears twice, a car or a row of
+  the brand file has no brand, or a market table does not add up to the
+  silver table it was built from.
+- BYD is loaded by both jobs. `market_data_quality_daily` compares the two
+  counts per snapshot date.
 
 ## Stack
 
@@ -78,11 +118,13 @@ If the extract fails, the pipeline does not run, and the job sends an email.
 
 ```
 databricks.yml             the bundle: variables and the two targets
-resources/                 schemas and volume, pipeline, job, dashboard
-src/extract/               the extract and the mapping copy
-src/pipeline/              bronze.sql, silver.sql, gold.sql
-src/dashboard/             the dashboard definition
-reference/                 model_mapping.csv
+resources/                 schemas and volumes, pipelines, jobs, dashboards
+src/extract/               the extract, the reference file copy, the snapshot clean-up
+src/pipeline/              BYD: bronze.sql, silver.sql, gold.sql
+src/market_pipeline/       brand comparison: bronze.sql, silver.sql, gold.sql
+src/dashboard/             the two dashboard definitions
+reference/                 model_mapping.csv, brand_groups.csv
+docs/                      the pictures in this README
 tests/                     unit tests, no network needed
 ```
 
@@ -105,12 +147,18 @@ logged in to it.
    databricks bundle run -t dev byd_parc_daily
    ```
 
+   The brand comparison is a job of its own and takes about six minutes:
+
+   ```bash
+   databricks bundle run -t dev market_daily
+   ```
+
 The tables appear in `byd_parc.dev_<your user>_bronze`, `_silver` and `_gold`,
-and the dashboard under your name. In `dev` the schedule is paused and no
+and the dashboards under your name. In `dev` the schedules are paused and no
 email is sent.
 
-The `prod` target writes to `bronze`, `silver` and `gold`, runs on the schedule
-and sends the failure email. It can only be deployed from the `main` branch:
+The `prod` target writes to `bronze`, `silver` and `gold`, runs on the
+schedules and sends the failure emails. It can only be deployed from the `main` branch:
 
 ```bash
 databricks bundle deploy -t prod
@@ -134,7 +182,9 @@ python -m venv .venv
 ```
 
 The tests use no network. The last command calls the RDW API and writes one
-snapshot to `data/landing`, which Git ignores.
+snapshot to `data/landing`, which Git ignores. Add
+`--brands-file reference/brand_groups.csv` to fetch every brand in that file
+instead of BYD alone.
 
 ## Decisions
 
@@ -176,9 +226,28 @@ snapshot to `data/landing`, which Git ignores.
 - **Dev and prod in one workspace.** They are kept apart by schema name, and
   `prod` can only be deployed from `main`. The schedule runs and the failure
   email is sent in `prod` only.
-- **Kept small on purpose.** One extract script, one pipeline, one job. No
-  second orchestrator and no separate transformation tool: the job and the
-  pipeline already do both.
+- **The brand comparison is separate from the BYD pipeline.** It has its own
+  job, pipeline, landing volume and tables. The BYD pipeline was not changed
+  to make room for it, and a problem with another brand's data cannot stop
+  the BYD tables. The price is that the powertrain and age rules exist in two
+  SQL files.
+- **Brands are compared at brand level.** There is no model mapping for the
+  other brands. Mapping their free-text model names by hand would be most of
+  the work and is not needed for the questions above.
+- **In the comparison, new registrations include exported cars.** A car that
+  left the country was still sold here. Brands differ a lot in how many of
+  their cars were exported, so counting only the active parc would understate
+  the past sales of some brands much more than of others. Parc size and age
+  still use the active parc.
+- **Full snapshots there too, for now.** The comparison loads about ten times
+  as many vehicles as BYD alone, which still takes only minutes. An
+  incremental load would need the API's row update time to be reliable, and
+  would not see a plate that left the register. The extract therefore stores
+  that update time with every row of the comparison, so its reliability can
+  be checked against real day-to-day changes before anything depends on it.
+- **Kept small on purpose.** One extract script, and one job and one pipeline
+  per subject. No second orchestrator and no separate transformation tool:
+  the jobs and the pipelines already do both.
 
 ## Limits
 
@@ -213,6 +282,20 @@ snapshot to `data/landing`, which Git ignores.
 - **`vehicle_changes` watches eight fields**, among them the registration
   dates, the inspection date, the list price and the export flag. A change in
   any other field is not recorded.
+- **The comparison shows shares among the listed brands, not market share.**
+  The rest of the Dutch market is not loaded. The column is named
+  `pct_of_compared_brands` for that reason.
+- **The comparison has no history of its own.** It keeps 14 snapshots, enough
+  to compare days, and rebuilds every month from registration dates. A car
+  that was scrapped or removed from the register is in no month.
+- **The current month is incomplete.** The registration date of a new car
+  often arrives in the register after the car itself. `market_registrations_by_month` marks
+  the month of the snapshot as provisional, and the dashboard leaves it out.
+- **The comparison dashboard names its brands.** Its three counters are about
+  BYD, and the chart colours are set for the four brands in the file. A brand
+  added to the file has no colour set for it yet.
+- **A published dashboard can show earlier figures.** Databricks caches the
+  query results; the refresh button on the dashboard reloads them.
 - **The SQL has no unit tests.** The Python is tested without network. The
   SQL is checked by the pipeline's expectations on every run, on real data.
 - **One account.** The job runs as the user who deployed it, not as a service
