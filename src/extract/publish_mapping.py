@@ -1,8 +1,8 @@
-"""Copy the model mapping to the landing volume.
+"""Copy a reference file to a landing volume.
 
-The mapping is maintained in Git as reference/model_mapping.csv. The pipeline
-can only read files from a Unity Catalog volume, so the daily job copies the
-deployed file there before the pipeline runs.
+The model mapping and the brand groups are maintained in Git, in the folder
+reference. A pipeline can only read files from a Unity Catalog volume, so the
+daily jobs copy the deployed file there before their pipeline runs.
 
 Usage:
     python publish_mapping.py --source reference/model_mapping.csv --target-dir <folder>
@@ -25,8 +25,8 @@ def publish(source, target_dir):
 
 
 def main():
-    parser = argparse.ArgumentParser(description="Copy the model mapping to the landing volume.")
-    parser.add_argument("--source", required=True, type=Path, help="path of model_mapping.csv")
+    parser = argparse.ArgumentParser(description="Copy a reference file to a landing volume.")
+    parser.add_argument("--source", required=True, type=Path, help="path of the file, for example reference/model_mapping.csv")
     parser.add_argument("--target-dir", required=True, type=Path, help="folder in the volume")
     args = parser.parse_args()
 
