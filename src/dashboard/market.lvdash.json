@@ -1,0 +1,1076 @@
+{
+  "datasets": [
+    {
+      "name": "headline",
+      "displayName": "BYD among the compared brands",
+      "queryLines": [
+        "-- Shares of BYD. The month of the snapshot is left out until it is complete.\n",
+        "WITH full_months AS (\n",
+        "  SELECT * FROM market_registrations_by_month WHERE NOT is_provisional\n",
+        "),\n",
+        "last_month AS (\n",
+        "  SELECT max(month) AS month FROM full_months\n",
+        ")\n",
+        "SELECT\n",
+        "  (SELECT try_divide(sum(CASE WHEN brand = 'BYD' THEN new_registrations END), sum(new_registrations))\n",
+        "   FROM full_months WHERE month = (SELECT month FROM last_month))                  AS byd_share_last_month,\n",
+        "  (SELECT try_divide(sum(CASE WHEN brand = 'BYD' THEN new_registrations END), sum(new_registrations))\n",
+        "   FROM full_months WHERE month > add_months((SELECT month FROM last_month), -12)) AS byd_share_last_12_months,\n",
+        "  (SELECT try_divide(sum(CASE WHEN brand = 'BYD' THEN active_cars END), sum(active_cars))\n",
+        "   FROM market_parc_by_brand)                                                      AS byd_share_of_parc"
+      ]
+    },
+    {
+      "name": "registrations",
+      "displayName": "New registrations per month and brand",
+      "queryLines": [
+        "-- The last 36 complete months. The month of the snapshot is left out.\n",
+        "SELECT month, brand, new_registrations, pct_of_compared_brands\n",
+        "FROM market_registrations_by_month\n",
+        "WHERE NOT is_provisional\n",
+        "  AND month >= add_months(date_trunc('MONTH', current_date()), -36)"
+      ]
+    },
+    {
+      "name": "age",
+      "displayName": "Age profile per brand",
+      "queryLines": [
+        "-- Each age band as a share of the brand's own parc, so brands of very\n",
+        "-- different size can be compared.\n",
+        "SELECT\n",
+        "  brand,\n",
+        "  age_band,\n",
+        "  sum(cars)                                                              AS cars,\n",
+        "  round(sum(cars) * 100.0 / sum(sum(cars)) OVER (PARTITION BY brand), 1) AS pct_of_brand\n",
+        "FROM market_age_profile\n",
+        "GROUP BY brand, age_band"
+      ]
+    },
+    {
+      "name": "older_cars",
+      "displayName": "Cars of four years and older per brand",
+      "queryLines": [
+        "-- A brand without such cars is shown with zero instead of being left out.\n",
+        "SELECT\n",
+        "  brand,\n",
+        "  sum(CASE WHEN age_band IN ('4-5 years', '6+ years') THEN cars ELSE 0 END) AS cars\n",
+        "FROM market_age_profile\n",
+        "GROUP BY brand"
+      ]
+    },
+    {
+      "name": "parc",
+      "displayName": "Parc per brand and powertrain",
+      "queryLines": [
+        "SELECT brand, powertrain, active_cars, pct_of_brand\n",
+        "FROM market_parc_by_brand"
+      ]
+    },
+    {
+      "name": "quality",
+      "displayName": "Data quality, last 14 snapshots",
+      "queryLines": [
+        "SELECT snapshot_date, source_is_stale, api_count, rows_loaded, counts_match,\n",
+        "       byd_vehicles, byd_vehicles_in_byd_pipeline, byd_counts_match\n",
+        "FROM market_data_quality_daily\n",
+        "ORDER BY snapshot_date DESC\n",
+        "LIMIT 14"
+      ]
+    }
+  ],
+  "pages": [
+    {
+      "displayName": "Brand comparison",
+      "name": "comparison",
+      "pageType": "PAGE_TYPE_CANVAS",
+      "layout": [
+        {
+          "position": {
+            "x": 0,
+            "y": 0,
+            "width": 6,
+            "height": 3
+          },
+          "widget": {
+            "name": "intro",
+            "multilineTextboxSpec": {
+              "lines": [
+                "# BYD next to other brands in the Netherlands\n",
+                "Source: the open data of RDW, the Dutch vehicle register, one snapshot per day. Passenger cars only.\n",
+                "\n",
+                "- Shares are shares among the brands shown here, not of the whole market.\n",
+                "- New registrations include cars that were exported later. The current month is left out until it is complete.\n",
+                "- Parc, age and powertrain show the active parc: cars that have not been exported."
+              ]
+            }
+          }
+        },
+        {
+          "position": {
+            "x": 0,
+            "y": 3,
+            "width": 2,
+            "height": 2
+          },
+          "widget": {
+            "name": "byd_share_last_month",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "headline",
+                  "disaggregated": false,
+                  "fields": [
+                    {
+                      "expression": "SUM(`byd_share_last_month`)",
+                      "name": "sum(byd_share_last_month)"
+                    }
+                  ]
+                }
+              }
+            ],
+            "spec": {
+              "encodings": {
+                "value": {
+                  "displayName": "BYD share of new registrations, last full month",
+                  "fieldName": "sum(byd_share_last_month)",
+                  "format": {
+                    "type": "number-percent",
+                    "decimalPlaces": {
+                      "type": "max",
+                      "places": 1
+                    }
+                  }
+                }
+              },
+              "frame": {
+                "showTitle": true,
+                "title": "BYD share of new registrations, last full month"
+              },
+              "version": 2,
+              "widgetType": "counter"
+            }
+          }
+        },
+        {
+          "position": {
+            "x": 2,
+            "y": 3,
+            "width": 2,
+            "height": 2
+          },
+          "widget": {
+            "name": "byd_share_last_12_months",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "headline",
+                  "disaggregated": false,
+                  "fields": [
+                    {
+                      "expression": "SUM(`byd_share_last_12_months`)",
+                      "name": "sum(byd_share_last_12_months)"
+                    }
+                  ]
+                }
+              }
+            ],
+            "spec": {
+              "encodings": {
+                "value": {
+                  "displayName": "BYD share of new registrations, last 12 months",
+                  "fieldName": "sum(byd_share_last_12_months)",
+                  "format": {
+                    "type": "number-percent",
+                    "decimalPlaces": {
+                      "type": "max",
+                      "places": 1
+                    }
+                  }
+                }
+              },
+              "frame": {
+                "showTitle": true,
+                "title": "BYD share of new registrations, last 12 months"
+              },
+              "version": 2,
+              "widgetType": "counter"
+            }
+          }
+        },
+        {
+          "position": {
+            "x": 4,
+            "y": 3,
+            "width": 2,
+            "height": 2
+          },
+          "widget": {
+            "name": "byd_share_of_parc",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "headline",
+                  "disaggregated": false,
+                  "fields": [
+                    {
+                      "expression": "SUM(`byd_share_of_parc`)",
+                      "name": "sum(byd_share_of_parc)"
+                    }
+                  ]
+                }
+              }
+            ],
+            "spec": {
+              "encodings": {
+                "value": {
+                  "displayName": "BYD share of the active parc",
+                  "fieldName": "sum(byd_share_of_parc)",
+                  "format": {
+                    "type": "number-percent",
+                    "decimalPlaces": {
+                      "type": "max",
+                      "places": 1
+                    }
+                  }
+                }
+              },
+              "frame": {
+                "showTitle": true,
+                "title": "BYD share of the active parc"
+              },
+              "version": 2,
+              "widgetType": "counter"
+            }
+          }
+        },
+        {
+          "position": {
+            "x": 0,
+            "y": 5,
+            "width": 3,
+            "height": 6
+          },
+          "widget": {
+            "name": "new_registrations",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "registrations",
+                  "disaggregated": false,
+                  "fields": [
+                    {
+                      "expression": "DATE_TRUNC(\"MONTH\", `month`)",
+                      "name": "monthly(month)"
+                    },
+                    {
+                      "expression": "SUM(`new_registrations`)",
+                      "name": "sum(new_registrations)"
+                    },
+                    {
+                      "expression": "`brand`",
+                      "name": "brand"
+                    }
+                  ]
+                }
+              }
+            ],
+            "spec": {
+              "encodings": {
+                "color": {
+                  "displayName": "Brand",
+                  "fieldName": "brand",
+                  "scale": {
+                    "type": "categorical",
+                    "mappings": [
+                      {
+                        "value": "BYD",
+                        "color": "#257de0"
+                      },
+                      {
+                        "value": "Tesla",
+                        "color": "#f47230"
+                      },
+                      {
+                        "value": "Lynk & Co",
+                        "color": "#00b894"
+                      },
+                      {
+                        "value": "Leapmotor",
+                        "color": "#f2a600"
+                      }
+                    ]
+                  }
+                },
+                "x": {
+                  "axis": {
+                    "title": "Month of first Dutch registration"
+                  },
+                  "displayName": "Month of first Dutch registration",
+                  "fieldName": "monthly(month)",
+                  "scale": {
+                    "type": "temporal"
+                  }
+                },
+                "y": {
+                  "axis": {
+                    "title": "New cars"
+                  },
+                  "displayName": "New cars",
+                  "fieldName": "sum(new_registrations)",
+                  "scale": {
+                    "type": "quantitative"
+                  }
+                }
+              },
+              "frame": {
+                "showTitle": true,
+                "title": "Who is selling, month by month?"
+              },
+              "version": 3,
+              "widgetType": "line"
+            }
+          }
+        },
+        {
+          "position": {
+            "x": 3,
+            "y": 5,
+            "width": 3,
+            "height": 6
+          },
+          "widget": {
+            "name": "share",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "registrations",
+                  "disaggregated": false,
+                  "fields": [
+                    {
+                      "expression": "DATE_TRUNC(\"MONTH\", `month`)",
+                      "name": "monthly(month)"
+                    },
+                    {
+                      "expression": "SUM(`pct_of_compared_brands`)",
+                      "name": "sum(pct_of_compared_brands)"
+                    },
+                    {
+                      "expression": "`brand`",
+                      "name": "brand"
+                    }
+                  ]
+                }
+              }
+            ],
+            "spec": {
+              "encodings": {
+                "color": {
+                  "displayName": "Brand",
+                  "fieldName": "brand",
+                  "scale": {
+                    "type": "categorical",
+                    "mappings": [
+                      {
+                        "value": "BYD",
+                        "color": "#257de0"
+                      },
+                      {
+                        "value": "Tesla",
+                        "color": "#f47230"
+                      },
+                      {
+                        "value": "Lynk & Co",
+                        "color": "#00b894"
+                      },
+                      {
+                        "value": "Leapmotor",
+                        "color": "#f2a600"
+                      }
+                    ]
+                  }
+                },
+                "x": {
+                  "axis": {
+                    "title": "Month of first Dutch registration"
+                  },
+                  "displayName": "Month of first Dutch registration",
+                  "fieldName": "monthly(month)",
+                  "scale": {
+                    "type": "temporal"
+                  }
+                },
+                "y": {
+                  "axis": {
+                    "title": "Share (%)"
+                  },
+                  "displayName": "Share (%)",
+                  "fieldName": "sum(pct_of_compared_brands)",
+                  "scale": {
+                    "type": "quantitative"
+                  }
+                }
+              },
+              "frame": {
+                "showTitle": true,
+                "title": "Is BYD gaining on the others? Share of new registrations"
+              },
+              "version": 3,
+              "widgetType": "line"
+            }
+          }
+        },
+        {
+          "position": {
+            "x": 0,
+            "y": 11,
+            "width": 3,
+            "height": 6
+          },
+          "widget": {
+            "name": "age_profile",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "age",
+                  "disaggregated": false,
+                  "fields": [
+                    {
+                      "expression": "`age_band`",
+                      "name": "age_band"
+                    },
+                    {
+                      "expression": "SUM(`pct_of_brand`)",
+                      "name": "sum(pct_of_brand)"
+                    },
+                    {
+                      "expression": "`brand`",
+                      "name": "brand"
+                    }
+                  ]
+                }
+              }
+            ],
+            "spec": {
+              "encodings": {
+                "color": {
+                  "displayName": "Brand",
+                  "fieldName": "brand",
+                  "scale": {
+                    "type": "categorical",
+                    "mappings": [
+                      {
+                        "value": "BYD",
+                        "color": "#257de0"
+                      },
+                      {
+                        "value": "Tesla",
+                        "color": "#f47230"
+                      },
+                      {
+                        "value": "Lynk & Co",
+                        "color": "#00b894"
+                      },
+                      {
+                        "value": "Leapmotor",
+                        "color": "#f2a600"
+                      }
+                    ]
+                  }
+                },
+                "x": {
+                  "axis": {
+                    "title": "Age since first registration"
+                  },
+                  "displayName": "Age since first registration",
+                  "fieldName": "age_band",
+                  "scale": {
+                    "type": "categorical"
+                  }
+                },
+                "y": {
+                  "axis": {
+                    "title": "Share of the brand's parc (%)"
+                  },
+                  "displayName": "Share of the brand's parc (%)",
+                  "fieldName": "sum(pct_of_brand)",
+                  "scale": {
+                    "type": "quantitative"
+                  }
+                }
+              },
+              "frame": {
+                "showTitle": true,
+                "title": "How old is each brand's parc? Share per age band"
+              },
+              "version": 3,
+              "widgetType": "bar",
+              "mark": {
+                "layout": "group"
+              }
+            }
+          }
+        },
+        {
+          "position": {
+            "x": 3,
+            "y": 11,
+            "width": 3,
+            "height": 6
+          },
+          "widget": {
+            "name": "older_cars",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "older_cars",
+                  "disaggregated": false,
+                  "fields": [
+                    {
+                      "expression": "`brand`",
+                      "name": "brand"
+                    },
+                    {
+                      "expression": "SUM(`cars`)",
+                      "name": "sum(cars)"
+                    }
+                  ]
+                }
+              }
+            ],
+            "spec": {
+              "encodings": {
+                "color": {
+                  "displayName": "Brand",
+                  "fieldName": "brand",
+                  "scale": {
+                    "type": "categorical",
+                    "mappings": [
+                      {
+                        "value": "BYD",
+                        "color": "#257de0"
+                      },
+                      {
+                        "value": "Tesla",
+                        "color": "#f47230"
+                      },
+                      {
+                        "value": "Lynk & Co",
+                        "color": "#00b894"
+                      },
+                      {
+                        "value": "Leapmotor",
+                        "color": "#f2a600"
+                      }
+                    ]
+                  }
+                },
+                "x": {
+                  "axis": {
+                    "title": "Brand"
+                  },
+                  "displayName": "Brand",
+                  "fieldName": "brand",
+                  "scale": {
+                    "type": "categorical",
+                    "sort": {
+                      "by": "y-reversed"
+                    }
+                  }
+                },
+                "y": {
+                  "axis": {
+                    "title": "Cars"
+                  },
+                  "displayName": "Cars",
+                  "fieldName": "sum(cars)",
+                  "scale": {
+                    "type": "quantitative"
+                  }
+                }
+              },
+              "frame": {
+                "showTitle": true,
+                "title": "Whose cars are due for workshop work? Cars of four years and older"
+              },
+              "version": 3,
+              "widgetType": "bar"
+            }
+          }
+        },
+        {
+          "position": {
+            "x": 0,
+            "y": 17,
+            "width": 3,
+            "height": 6
+          },
+          "widget": {
+            "name": "parc_today",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "parc",
+                  "disaggregated": false,
+                  "fields": [
+                    {
+                      "expression": "`brand`",
+                      "name": "brand"
+                    },
+                    {
+                      "expression": "SUM(`active_cars`)",
+                      "name": "sum(active_cars)"
+                    },
+                    {
+                      "expression": "`powertrain`",
+                      "name": "powertrain"
+                    }
+                  ]
+                }
+              }
+            ],
+            "spec": {
+              "encodings": {
+                "color": {
+                  "displayName": "Powertrain",
+                  "fieldName": "powertrain",
+                  "scale": {
+                    "type": "categorical",
+                    "mappings": [
+                      {
+                        "value": "BEV",
+                        "color": "#6a4ce2"
+                      },
+                      {
+                        "value": "PHEV",
+                        "color": "#008a17"
+                      },
+                      {
+                        "value": "OTHER",
+                        "color": "#c2c2c2"
+                      }
+                    ]
+                  }
+                },
+                "x": {
+                  "axis": {
+                    "title": "Brand"
+                  },
+                  "displayName": "Brand",
+                  "fieldName": "brand",
+                  "scale": {
+                    "type": "categorical",
+                    "sort": {
+                      "by": "y-reversed"
+                    }
+                  }
+                },
+                "y": {
+                  "axis": {
+                    "title": "Cars in the active parc"
+                  },
+                  "displayName": "Cars in the active parc",
+                  "fieldName": "sum(active_cars)",
+                  "scale": {
+                    "type": "quantitative"
+                  }
+                }
+              },
+              "frame": {
+                "showTitle": true,
+                "title": "How large is each brand's parc today?"
+              },
+              "version": 3,
+              "widgetType": "bar"
+            }
+          }
+        },
+        {
+          "position": {
+            "x": 3,
+            "y": 17,
+            "width": 3,
+            "height": 6
+          },
+          "widget": {
+            "name": "powertrain_mix",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "parc",
+                  "disaggregated": false,
+                  "fields": [
+                    {
+                      "expression": "`brand`",
+                      "name": "brand"
+                    },
+                    {
+                      "expression": "SUM(`pct_of_brand`)",
+                      "name": "sum(pct_of_brand)"
+                    },
+                    {
+                      "expression": "`powertrain`",
+                      "name": "powertrain"
+                    }
+                  ]
+                }
+              }
+            ],
+            "spec": {
+              "encodings": {
+                "color": {
+                  "displayName": "Powertrain",
+                  "fieldName": "powertrain",
+                  "scale": {
+                    "type": "categorical",
+                    "mappings": [
+                      {
+                        "value": "BEV",
+                        "color": "#6a4ce2"
+                      },
+                      {
+                        "value": "PHEV",
+                        "color": "#008a17"
+                      },
+                      {
+                        "value": "OTHER",
+                        "color": "#c2c2c2"
+                      }
+                    ]
+                  }
+                },
+                "x": {
+                  "axis": {
+                    "title": "Brand"
+                  },
+                  "displayName": "Brand",
+                  "fieldName": "brand",
+                  "scale": {
+                    "type": "categorical"
+                  }
+                },
+                "y": {
+                  "axis": {
+                    "title": "Share of the brand's parc (%)"
+                  },
+                  "displayName": "Share of the brand's parc (%)",
+                  "fieldName": "sum(pct_of_brand)",
+                  "scale": {
+                    "type": "quantitative"
+                  }
+                }
+              },
+              "frame": {
+                "showTitle": true,
+                "title": "Who also needs engine service parts?"
+              },
+              "version": 3,
+              "widgetType": "bar"
+            }
+          }
+        },
+        {
+          "position": {
+            "x": 0,
+            "y": 23,
+            "width": 6,
+            "height": 5
+          },
+          "widget": {
+            "name": "data_quality",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "quality",
+                  "disaggregated": true,
+                  "fields": [
+                    {
+                      "expression": "`snapshot_date`",
+                      "name": "snapshot_date"
+                    },
+                    {
+                      "expression": "`source_is_stale`",
+                      "name": "source_is_stale"
+                    },
+                    {
+                      "expression": "`api_count`",
+                      "name": "api_count"
+                    },
+                    {
+                      "expression": "`rows_loaded`",
+                      "name": "rows_loaded"
+                    },
+                    {
+                      "expression": "`counts_match`",
+                      "name": "counts_match"
+                    },
+                    {
+                      "expression": "`byd_vehicles`",
+                      "name": "byd_vehicles"
+                    },
+                    {
+                      "expression": "`byd_vehicles_in_byd_pipeline`",
+                      "name": "byd_vehicles_in_byd_pipeline"
+                    },
+                    {
+                      "expression": "`byd_counts_match`",
+                      "name": "byd_counts_match"
+                    }
+                  ]
+                }
+              }
+            ],
+            "spec": {
+              "allowHTMLByDefault": false,
+              "condensed": true,
+              "encodings": {
+                "columns": [
+                  {
+                    "fieldName": "snapshot_date",
+                    "displayName": "Snapshot",
+                    "title": "Snapshot",
+                    "order": 100000,
+                    "visible": true,
+                    "allowHTML": false,
+                    "allowSearch": false,
+                    "booleanValues": [
+                      "false",
+                      "true"
+                    ],
+                    "highlightLinks": false,
+                    "imageHeight": "",
+                    "imageWidth": "",
+                    "imageTitleTemplate": "{{ @ }}",
+                    "imageUrlTemplate": "{{ @ }}",
+                    "linkOpenInNewTab": true,
+                    "linkTextTemplate": "{{ @ }}",
+                    "linkTitleTemplate": "{{ @ }}",
+                    "linkUrlTemplate": "{{ @ }}",
+                    "preserveWhitespace": false,
+                    "useMonospaceFont": false,
+                    "type": "date",
+                    "displayAs": "datetime",
+                    "alignContent": "left",
+                    "dateTimeFormat": "YYYY-MM-DD"
+                  },
+                  {
+                    "fieldName": "source_is_stale",
+                    "displayName": "Source stale",
+                    "title": "Source stale",
+                    "order": 100001,
+                    "visible": true,
+                    "allowHTML": false,
+                    "allowSearch": false,
+                    "booleanValues": [
+                      "false",
+                      "true"
+                    ],
+                    "highlightLinks": false,
+                    "imageHeight": "",
+                    "imageWidth": "",
+                    "imageTitleTemplate": "{{ @ }}",
+                    "imageUrlTemplate": "{{ @ }}",
+                    "linkOpenInNewTab": true,
+                    "linkTextTemplate": "{{ @ }}",
+                    "linkTitleTemplate": "{{ @ }}",
+                    "linkUrlTemplate": "{{ @ }}",
+                    "preserveWhitespace": false,
+                    "useMonospaceFont": false,
+                    "type": "boolean",
+                    "displayAs": "boolean",
+                    "alignContent": "left"
+                  },
+                  {
+                    "fieldName": "api_count",
+                    "displayName": "API count",
+                    "title": "API count",
+                    "order": 100002,
+                    "visible": true,
+                    "allowHTML": false,
+                    "allowSearch": false,
+                    "booleanValues": [
+                      "false",
+                      "true"
+                    ],
+                    "highlightLinks": false,
+                    "imageHeight": "",
+                    "imageWidth": "",
+                    "imageTitleTemplate": "{{ @ }}",
+                    "imageUrlTemplate": "{{ @ }}",
+                    "linkOpenInNewTab": true,
+                    "linkTextTemplate": "{{ @ }}",
+                    "linkTitleTemplate": "{{ @ }}",
+                    "linkUrlTemplate": "{{ @ }}",
+                    "preserveWhitespace": false,
+                    "useMonospaceFont": false,
+                    "type": "integer",
+                    "displayAs": "number",
+                    "alignContent": "right",
+                    "numberFormat": "0,0"
+                  },
+                  {
+                    "fieldName": "rows_loaded",
+                    "displayName": "Rows loaded",
+                    "title": "Rows loaded",
+                    "order": 100003,
+                    "visible": true,
+                    "allowHTML": false,
+                    "allowSearch": false,
+                    "booleanValues": [
+                      "false",
+                      "true"
+                    ],
+                    "highlightLinks": false,
+                    "imageHeight": "",
+                    "imageWidth": "",
+                    "imageTitleTemplate": "{{ @ }}",
+                    "imageUrlTemplate": "{{ @ }}",
+                    "linkOpenInNewTab": true,
+                    "linkTextTemplate": "{{ @ }}",
+                    "linkTitleTemplate": "{{ @ }}",
+                    "linkUrlTemplate": "{{ @ }}",
+                    "preserveWhitespace": false,
+                    "useMonospaceFont": false,
+                    "type": "integer",
+                    "displayAs": "number",
+                    "alignContent": "right",
+                    "numberFormat": "0,0"
+                  },
+                  {
+                    "fieldName": "counts_match",
+                    "displayName": "Counts match",
+                    "title": "Counts match",
+                    "order": 100004,
+                    "visible": true,
+                    "allowHTML": false,
+                    "allowSearch": false,
+                    "booleanValues": [
+                      "false",
+                      "true"
+                    ],
+                    "highlightLinks": false,
+                    "imageHeight": "",
+                    "imageWidth": "",
+                    "imageTitleTemplate": "{{ @ }}",
+                    "imageUrlTemplate": "{{ @ }}",
+                    "linkOpenInNewTab": true,
+                    "linkTextTemplate": "{{ @ }}",
+                    "linkTitleTemplate": "{{ @ }}",
+                    "linkUrlTemplate": "{{ @ }}",
+                    "preserveWhitespace": false,
+                    "useMonospaceFont": false,
+                    "type": "boolean",
+                    "displayAs": "boolean",
+                    "alignContent": "left"
+                  },
+                  {
+                    "fieldName": "byd_vehicles",
+                    "displayName": "BYD vehicles",
+                    "title": "BYD vehicles",
+                    "order": 100005,
+                    "visible": true,
+                    "allowHTML": false,
+                    "allowSearch": false,
+                    "booleanValues": [
+                      "false",
+                      "true"
+                    ],
+                    "highlightLinks": false,
+                    "imageHeight": "",
+                    "imageWidth": "",
+                    "imageTitleTemplate": "{{ @ }}",
+                    "imageUrlTemplate": "{{ @ }}",
+                    "linkOpenInNewTab": true,
+                    "linkTextTemplate": "{{ @ }}",
+                    "linkTitleTemplate": "{{ @ }}",
+                    "linkUrlTemplate": "{{ @ }}",
+                    "preserveWhitespace": false,
+                    "useMonospaceFont": false,
+                    "type": "integer",
+                    "displayAs": "number",
+                    "alignContent": "right",
+                    "numberFormat": "0,0"
+                  },
+                  {
+                    "fieldName": "byd_vehicles_in_byd_pipeline",
+                    "displayName": "BYD vehicles in BYD pipeline",
+                    "title": "BYD vehicles in BYD pipeline",
+                    "order": 100006,
+                    "visible": true,
+                    "allowHTML": false,
+                    "allowSearch": false,
+                    "booleanValues": [
+                      "false",
+                      "true"
+                    ],
+                    "highlightLinks": false,
+                    "imageHeight": "",
+                    "imageWidth": "",
+                    "imageTitleTemplate": "{{ @ }}",
+                    "imageUrlTemplate": "{{ @ }}",
+                    "linkOpenInNewTab": true,
+                    "linkTextTemplate": "{{ @ }}",
+                    "linkTitleTemplate": "{{ @ }}",
+                    "linkUrlTemplate": "{{ @ }}",
+                    "preserveWhitespace": false,
+                    "useMonospaceFont": false,
+                    "type": "integer",
+                    "displayAs": "number",
+                    "alignContent": "right",
+                    "numberFormat": "0,0"
+                  },
+                  {
+                    "fieldName": "byd_counts_match",
+                    "displayName": "BYD counts match",
+                    "title": "BYD counts match",
+                    "order": 100007,
+                    "visible": true,
+                    "allowHTML": false,
+                    "allowSearch": false,
+                    "booleanValues": [
+                      "false",
+                      "true"
+                    ],
+                    "highlightLinks": false,
+                    "imageHeight": "",
+                    "imageWidth": "",
+                    "imageTitleTemplate": "{{ @ }}",
+                    "imageUrlTemplate": "{{ @ }}",
+                    "linkOpenInNewTab": true,
+                    "linkTextTemplate": "{{ @ }}",
+                    "linkTitleTemplate": "{{ @ }}",
+                    "linkUrlTemplate": "{{ @ }}",
+                    "preserveWhitespace": false,
+                    "useMonospaceFont": false,
+                    "type": "boolean",
+                    "displayAs": "boolean",
+                    "alignContent": "left"
+                  }
+                ]
+              },
+              "frame": {
+                "showTitle": true,
+                "title": "Can today's comparison be trusted?"
+              },
+              "invisibleColumns": [],
+              "itemsPerPage": 25,
+              "paginationSize": "default",
+              "version": 1,
+              "widgetType": "table",
+              "withRowNumber": false
+            }
+          }
+        }
+      ]
+    }
+  ]
+}
