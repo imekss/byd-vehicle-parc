@@ -27,3 +27,11 @@ resources:
       name: landing
       volume_type: MANAGED
       comment: Landing zone. The extract writes one folder per snapshot date here.
+    # A volume of its own, so that nothing done to the market files can touch
+    # the BYD snapshots, which cannot be downloaded again.
+    market_landing:
+      catalog_name: ${var.catalog}
+      schema_name: ${resources.schemas.bronze.name}
+      name: market_landing
+      volume_type: MANAGED
+      comment: Landing zone of the brand comparison. Snapshots of all brands in reference/brand_groups.csv.
