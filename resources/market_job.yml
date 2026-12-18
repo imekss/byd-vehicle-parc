@@ -1,0 +1,72 @@
+# The daily job of the brand comparison: fetch today's snapshot of all compared
+# brands, remove old snapshots, publish the brand groups, then refresh the
+# market pipeline. If a task fails, the tasks after it do not run.
+#
+# It is separate from the BYD job. A failure here does not stop the BYD job.
+
+resources:
+  jobs:
+    market_daily:
+      name: byd_parc_market_daily
+      max_concurrent_runs: 1
+
+      # Every day at 11:30 Amsterdam time, half an hour after the BYD job, so
+      # the two never run at the same time. No pause_status is set on purpose:
+      # development mode then pauses the schedule in the dev target.
+      schedule:
+        quartz_cron_expression: "0 30 11 * * ?"
+        timezone_id: Europe/Amsterdam
+
+      # The comparison needs the latest snapshot, plus some earlier ones to
+      # check what changed between two days.
+      parameters:
+        - name: keep_snapshots
+          default: "14"
+
+      tasks:
+        - task_key: extract
+          environment_key: default
+          spark_python_task:
+            python_file: ../src/extract/rdw_extract.py
+            parameters:
+              - --output-dir
+              - /Volumes/${var.catalog}/${resources.schemas.bronze.name}/${resources.volumes.market_landing.name}
+              - --brands-file
+              - ${workspace.file_path}/reference/brand_groups.csv
+              - --system-fields
+
+        - task_key: remove_old_snapshots
+          depends_on:
+            - task_key: extract
+          environment_key: default
+          spark_python_task:
+            python_file: ../src/extract/remove_old_snapshots.py
+            parameters:
+              - --landing-dir
+              - /Volumes/${var.catalog}/${resources.schemas.bronze.name}/${resources.volumes.market_landing.name}
+              - --keep
+              - "{{job.parameters.keep_snapshots}}"
+
+        - task_key: publish_brand_groups
+          environment_key: default
+          spark_python_task:
+            python_file: ../src/extract/publish_mapping.py
+            parameters:
+              - --source
+              - ${workspace.file_path}/reference/brand_groups.csv
+              - --target-dir
+              - /Volumes/${var.catalog}/${resources.schemas.bronze.name}/${resources.volumes.market_landing.name}/reference
+
+        - task_key: refresh_pipeline
+          depends_on:
+            - task_key: remove_old_snapshots
+            - task_key: publish_brand_groups
+          pipeline_task:
+            pipeline_id: ${resources.pipelines.market.id}
+
+      # Python script tasks on serverless compute need an environment.
+      # The scripts use only what the environment already has installed.
+      environments:
+        - environment_key: default
+          spec:
+            environment_version: "4"
