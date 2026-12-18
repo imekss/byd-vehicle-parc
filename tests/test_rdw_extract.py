@@ -7,6 +7,7 @@ function that receives the request and returns the response to give back.
 import gzip
 import json
 import re
+from collections import Counter
 
 import pytest
 import requests
@@ -50,22 +51,24 @@ def answers(*results):
 def fake_rdw(vehicles, fuel=()):
     """A handler that behaves like the RDW API for the given rows."""
     def handler(url, params):
+        asked = set(re.findall(r"'([^']+)'", params["$where"]))
         if rdw_extract.FUEL_DATASET in url:
-            asked = set(re.findall(r"'(\w+)'", params["$where"]))
             return FakeResponse([row for row in fuel if row["kenteken"] in asked])
-        if params.get("$select") == "count(*)":
+        matching = [row for row in vehicles if row["merk"] in asked]
+        if "$group" in params:
+            per_brand = Counter(row["merk"] for row in matching)
             return FakeResponse(
-                [{"count": str(len(vehicles))}],
+                [{"merk": brand, "vehicles": str(count)} for brand, count in per_brand.items()],
                 headers={"Last-Modified": "Wed, 16 Dec 2026 06:50:41 GMT"},
             )
         start = params["$offset"]
-        return FakeResponse(vehicles[start:start + params["$limit"]])
+        return FakeResponse(matching[start:start + params["$limit"]])
     return handler
 
 
-def vehicle_rows(count):
+def vehicle_rows(count, brand="BYD", first=1):
     """Vehicle rows with plates P0001, P0002, ... as the API returns them."""
-    return [{"kenteken": f"P{number:04d}", "merk": "BYD"} for number in range(1, count + 1)]
+    return [{"kenteken": f"P{number:04d}", "merk": brand} for number in range(first, first + count)]
 
 
 @pytest.fixture
@@ -143,33 +146,72 @@ def test_app_token_is_sent_only_when_the_variable_is_set(monkeypatch):
 
 # --- vehicles: count, paging and reconciliation --------------------------------
 
-def test_vehicle_count_returns_the_count_and_the_refresh_time():
-    session = FakeSession(fake_rdw(vehicle_rows(7)))
+def test_brands_are_read_from_the_merk_column_of_a_file(tmp_path):
+    path = tmp_path / "brands.csv"
+    path.write_text("merk,brand\nTESLA,Tesla\nTESLA MOTORS,Tesla\nLYNK&CO,Lynk & Co\n")
 
-    count, refreshed_at = rdw_extract.fetch_vehicle_count(session, "BYD")
+    assert rdw_extract.read_brands(path) == ["TESLA", "TESLA MOTORS", "LYNK&CO"]
 
-    assert count == 7
+
+def test_a_brands_file_without_brands_or_with_a_repeated_brand_is_refused(tmp_path):
+    path = tmp_path / "brands.csv"
+
+    path.write_text("merk,brand\n")
+    with pytest.raises(rdw_extract.ExtractError, match="lists no brands"):
+        rdw_extract.read_brands(path)
+
+    path.write_text("merk,brand\nTESLA,Tesla\nTESLA,Tesla Motors\n")
+    with pytest.raises(rdw_extract.ExtractError, match="more than once"):
+        rdw_extract.read_brands(path)
+
+
+def test_brand_filter_lists_the_brands_and_doubles_a_quote():
+    assert rdw_extract.brand_filter(["BYD"]) == "merk in ('BYD')"
+    assert rdw_extract.brand_filter(["TESLA", "LYNK&CO"]) == "merk in ('TESLA','LYNK&CO')"
+    assert rdw_extract.brand_filter(["O'NEIL"]) == "merk in ('O''NEIL')"
+
+
+def test_vehicle_counts_return_the_count_per_brand_and_the_refresh_time():
+    vehicles = vehicle_rows(7) + vehicle_rows(2, brand="TESLA", first=8)
+    session = FakeSession(fake_rdw(vehicles))
+
+    counts, refreshed_at = rdw_extract.fetch_vehicle_counts(session, ["BYD", "TESLA", "NO_SUCH_BRAND"])
+
+    assert counts == {"BYD": 7, "TESLA": 2}  # an unknown brand is simply absent
     assert refreshed_at == "2026-12-16T06:50:41+00:00"
-    assert session.calls == [{"$select": "count(*)", "merk": "BYD"}]
+    assert session.calls == [{
+        "$select": "merk, count(*) as vehicles",
+        "$where": "merk in ('BYD','TESLA','NO_SUCH_BRAND')",
+        "$group": "merk",
+    }]
 
 
 def test_vehicles_are_fetched_page_by_page_in_plate_order(monkeypatch):
     monkeypatch.setattr(rdw_extract, "PAGE_SIZE", 3)
     session = FakeSession(fake_rdw(vehicle_rows(7)))
 
-    rows = rdw_extract.fetch_vehicles(session, "BYD")
+    rows = rdw_extract.fetch_vehicles(session, ["BYD"])
 
     assert rows == vehicle_rows(7)
     assert [call["$offset"] for call in session.calls] == [0, 3, 6]
     assert all(call["$order"] == "kenteken" for call in session.calls)
-    assert all(call["merk"] == "BYD" for call in session.calls)
+    assert all(call["$where"] == "merk in ('BYD')" for call in session.calls)
+    assert all("$select" not in call for call in session.calls)  # the rows as the API gives them
+
+
+def test_system_fields_are_asked_for_only_on_request():
+    session = FakeSession(fake_rdw(vehicle_rows(2)))
+
+    rdw_extract.fetch_vehicles(session, ["BYD"], system_fields=True)
+
+    assert session.calls[0]["$select"] == ":*, *"
 
 
 def test_paging_stops_when_the_total_is_a_multiple_of_the_page_size(monkeypatch):
     monkeypatch.setattr(rdw_extract, "PAGE_SIZE", 3)
     session = FakeSession(fake_rdw(vehicle_rows(6)))
 
-    rows = rdw_extract.fetch_vehicles(session, "BYD")
+    rows = rdw_extract.fetch_vehicles(session, ["BYD"])
 
     assert len(rows) == 6
     assert len(session.calls) == 3  # two full pages, then an empty one
@@ -240,13 +282,14 @@ def test_run_writes_the_snapshot_files_and_a_manifest(tmp_path, monkeypatch):
     ]
     session = FakeSession(fake_rdw(vehicles, fuel))
 
-    manifest = rdw_extract.run(session, tmp_path, "2026-12-17", "BYD")
+    manifest = rdw_extract.run(session, tmp_path, "2026-12-17", ["BYD"])
 
     day = "snapshot_date=2026-12-17"
     assert read_rows(tmp_path / "vehicles" / day / "vehicles.json.gz") == vehicles
     assert read_rows(tmp_path / "fuel" / day / "fuel.json.gz") == fuel
     assert json.loads((tmp_path / "manifests" / day / "manifest.json").read_text()) == manifest
     assert manifest["snapshot_date"] == "2026-12-17"
+    assert manifest["brand"] == "BYD"
     assert manifest["source_refreshed_at"] == "2026-12-16T06:50:41+00:00"
     assert manifest["vehicles_api_count"] == 5
     assert manifest["vehicles_rows_written"] == 5
@@ -255,8 +298,8 @@ def test_run_writes_the_snapshot_files_and_a_manifest(tmp_path, monkeypatch):
 
 
 def test_a_second_run_on_the_same_day_replaces_the_files(tmp_path):
-    rdw_extract.run(FakeSession(fake_rdw(vehicle_rows(5))), tmp_path, "2026-12-17", "BYD")
-    rdw_extract.run(FakeSession(fake_rdw(vehicle_rows(4))), tmp_path, "2026-12-17", "BYD")
+    rdw_extract.run(FakeSession(fake_rdw(vehicle_rows(5))), tmp_path, "2026-12-17", ["BYD"])
+    rdw_extract.run(FakeSession(fake_rdw(vehicle_rows(4))), tmp_path, "2026-12-17", ["BYD"])
 
     day = "snapshot_date=2026-12-17"
     assert read_rows(tmp_path / "vehicles" / day / "vehicles.json.gz") == vehicle_rows(4)
@@ -266,12 +309,12 @@ def test_a_second_run_on_the_same_day_replaces_the_files(tmp_path):
 def test_run_writes_nothing_when_the_count_does_not_match(tmp_path):
     def one_row_short(url, params):
         response = fake_rdw(vehicle_rows(5))(url, params)
-        if params.get("$select") != "count(*)":
+        if "$group" not in params:
             response.payload = response.payload[:-1]
         return response
 
     with pytest.raises(rdw_extract.ExtractError, match="fetched 4 vehicles but the API counted 5"):
-        rdw_extract.run(FakeSession(one_row_short), tmp_path, "2026-12-17", "BYD")
+        rdw_extract.run(FakeSession(one_row_short), tmp_path, "2026-12-17", ["BYD"])
 
     assert list(tmp_path.iterdir()) == []
 
@@ -280,7 +323,28 @@ def test_run_fails_when_the_brand_has_no_vehicles(tmp_path):
     session = FakeSession(fake_rdw([]))
 
     with pytest.raises(rdw_extract.ExtractError, match="no vehicles of brand 'NO_SUCH_BRAND'"):
-        rdw_extract.run(session, tmp_path, "2026-12-17", "NO_SUCH_BRAND")
+        rdw_extract.run(session, tmp_path, "2026-12-17", ["NO_SUCH_BRAND"])
 
     assert list(tmp_path.iterdir()) == []
     assert len(session.calls) == 1  # stopped after the count request
+
+
+def test_run_writes_several_brands_into_one_snapshot(tmp_path):
+    vehicles = vehicle_rows(3) + vehicle_rows(2, brand="TESLA", first=4)
+    session = FakeSession(fake_rdw(vehicles + vehicle_rows(1, brand="VOLVO", first=6)))
+
+    manifest = rdw_extract.run(session, tmp_path, "2026-12-17", ["BYD", "TESLA"])
+
+    day = "snapshot_date=2026-12-17"
+    assert read_rows(tmp_path / "vehicles" / day / "vehicles.json.gz") == vehicles
+    assert manifest["brand"] == "BYD, TESLA"
+    assert manifest["vehicles_api_count"] == 5
+
+
+def test_run_fails_when_one_of_several_brands_has_no_vehicles(tmp_path):
+    session = FakeSession(fake_rdw(vehicle_rows(3)))
+
+    with pytest.raises(rdw_extract.ExtractError, match="no vehicles of brand 'TESLLA'"):
+        rdw_extract.run(session, tmp_path, "2026-12-17", ["BYD", "TESLLA"])
+
+    assert list(tmp_path.iterdir()) == []
