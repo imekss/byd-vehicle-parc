@@ -9,3 +9,11 @@ resources:
       warehouse_id: ${var.warehouse_id}
       dataset_catalog: ${var.catalog}
       dataset_schema: ${resources.schemas.gold.name}
+
+    # The brand comparison. It reads the market_... tables in the same schema.
+    market_overview:
+      display_name: BYD and other brands
+      file_path: ../src/dashboard/market.lvdash.json
+      warehouse_id: ${var.warehouse_id}
+      dataset_catalog: ${var.catalog}
+      dataset_schema: ${resources.schemas.gold.name}
